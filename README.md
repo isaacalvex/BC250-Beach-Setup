@@ -32,7 +32,7 @@ The interactive batch mode checks the distribution and architecture, lists missi
 
 1. Detect distribution, kernel, AMD GPU, memory and Vulkan readiness; report missing components and unsupported configurations.
 2. Select a locally installed executable, automatically filling a unique detected path.
-3. Reuse a saved local path or search the entire user's Downloads directory recursively, filtering automatic suggestions to GTA 6 / GTA VI named paths. Recognize extracted folders, PKG and ZAR by structure or extension only. Select the desired candidate or enter another path manually. The search has no fixed depth limit, caps results at 100, reports partial traversal on access errors, does not follow directory symlinks, and does not download or inspect archive contents. An eboot.bin without recognized metadata is only an unverified candidate.
+3. Browse local files manually in a paginated terminal directory browser. Start in Downloads (or the saved selection's parent), enter subdirectories, choose a folder or PKG/ZAR file, and confirm. No recursive discovery is run during the interactive requirements check.
 4. Configure optional Gamescope settings.
 5. Create a separate desktop shortcut for the local executable.
 
@@ -60,6 +60,4 @@ bash -n install.sh uninstall.sh
 
 ### Selecting local files
 
-Menu option `[5]` and the `[A]` workflow always list detected candidates, even when a valid selection is saved. Choose a numbered entry, use `[0]` to retain a valid selection, `[M]` to enter a path, `[R]` to rescan or `[V]` to return. The selected path and detected format are stored in Beach Setup preferences only; emulator-internal configuration is not modified.
-
-Automatic suggestions require a GTA VI-related name in the file or ancestor path. Unrelated games outside these paths are excluded before the result limit. Manually selected paths without matching names require explicit confirmation; names alone do not validate a game's identity.
+Menu option `[5]` and the `[A]` workflow open the manual directory browser. Choose a numbered directory or file; `[S]` selects the current folder, `[..]` moves up, `[D]` opens Downloads, `[H]` opens Home, `[N]` and `[P]` switch pages, `[M]` accepts a typed path, `[0]` keeps a valid saved selection, and `[V]` returns. The selected path and detected format are stored in Beach Setup preferences only; emulator-internal configuration is not modified. File names and structures do not establish game identity, integrity or compatibility.
