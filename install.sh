@@ -8,17 +8,14 @@ case "${ID:-} ${NAME:-}" in
   *) echo "Unsupported distribution"; exit 1 ;;
 esac
 echo "BC250 Beach Setup | dependency bootstrap | $distro"
-python_ok() { /usr/bin/python3 -c 'import sys; assert sys.version_info >= (3, 9); import tkinter, _tkinter; tkinter.Tcl()' >/dev/null 2>&1; }
+python_ok() { /usr/bin/python3 -c 'import sys; assert sys.version_info >= (3, 9); import json, pathlib, subprocess' >/dev/null 2>&1; }
 if ! python_ok || ! command -v curl >/dev/null; then
-  echo "Python, Tcl/Tk or curl missing or broken. Checking system packages..."
+  echo "Python or curl missing or broken. Checking system packages..."
   case "$distro" in
     cachyos)
       packages=()
       if ! /usr/bin/python3 -c 'import sys; assert sys.version_info >= (3, 9)' >/dev/null 2>&1; then
         packages+=(python)
-      fi
-      if ! python_ok; then
-        packages+=(tk tcl)
       fi
       if ! command -v curl >/dev/null; then packages+=(curl); fi
       if (( ${#packages[@]} )); then
@@ -33,7 +30,7 @@ if ! python_ok || ! command -v curl >/dev/null; then
       ;;
     bazzite)
       packages=()
-      for pkg in python3 python3-tkinter curl; do
+      for pkg in python3 curl; do
         rpm -q "$pkg" >/dev/null 2>&1 || packages+=("$pkg")
       done
       if (( ${#packages[@]} )); then
@@ -41,21 +38,21 @@ if ! python_ok || ! command -v curl >/dev/null; then
         echo "Reboot into the new deployment and rerun this installer."
         exit 0
       else
-        echo "Dependencies are registered but Python/Tk is not functional. Check rpm-ostree status and system updates."
-        /usr/bin/python3 -c 'import tkinter; tkinter.Tcl()' || true
+        echo "Dependencies are registered but Python is not functional. Check rpm-ostree status and system updates."
+        /usr/bin/python3 -c 'import json, pathlib, subprocess' || true
         exit 1
       fi
       ;;
   esac
 fi
 if ! python_ok; then
-  echo "Python/Tk verification failed after dependency installation."
+  echo "Python verification failed after dependency installation."
   /usr/bin/python3 -c 'import tkinter; tkinter.Tcl()' || true
   exit 1
 fi
 command -v curl >/dev/null || { echo "curl unavailable"; exit 1; }
-echo "Python and Tcl/Tk verified."
-app_ref=11a8322d4c06c6b3e9954c6d1e2767fb1ea24179
+echo "Python verified."
+app_ref=2312033edd6ab962978e545f4992a40580871036
 base="https://raw.githubusercontent.com/isaacalvex/BC250-Beach-Setup/$app_ref"
 echo "Downloading application revision $app_ref"
 dest="$HOME/.local/share/bc250-beach-setup"
@@ -67,7 +64,7 @@ for f in main.py; do curl --fail --silent --show-error --location "$base/app/$f"
 import hashlib, pathlib, sys
 data = pathlib.Path(sys.argv[1]).read_bytes()
 actual = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\x00" + data).hexdigest()
-if actual != "48bffa8c869ee4563ff9ce69ddd59c2222922ce6":
+if actual != "855d7ad349afa0e435bcadc8e820910f5102f29b":
     raise SystemExit("Downloaded source does not match the expected revision.")
 PY
 /usr/bin/python3 -m py_compile "$tmp/main.py"
@@ -86,11 +83,11 @@ cat > "$tmp/shortcut.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=BC250 Beach Setup
-Comment=AMD BC-250 desktop diagnostics (1.0.0-alpha)
+Comment=AMD BC-250 terminal setup (1.1.0-alpha)
 X-BC250-Beach-Setup-Revision=$app_ref
 Exec="$HOME/.local/bin/bc250-beach-setup"
-Icon=utilities-system-monitor
-Terminal=false
+Icon=utilities-terminal
+Terminal=true
 Categories=System;Utility;
 EOF
 
@@ -208,4 +205,5 @@ elif command -v kbuildsycoca5 >/dev/null; then
 fi
 printf '%s\n' "$app_ref" > "$dest/installed-revision"
 echo "Installed/updated successfully. Existing preferences were preserved."
-echo "If BC250 Beach Setup is open, close and reopen it to load the updated version."
+echo "Open the desktop shortcut or run: $HOME/.local/bin/bc250-beach-setup"
+echo "If an older instance is open, close and reopen it."
