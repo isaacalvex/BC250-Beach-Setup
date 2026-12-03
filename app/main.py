@@ -49,14 +49,34 @@ def scan():
     add('emulator','ok' if exe or images else 'warn',exe or ', '.join(map(str,images)) or 'Not detected')
     return {'os':osname,'rows':rows}
 def inspect(path):
-    p=P(path).expanduser()
-    if not path: return {'status':'warn','value':'No path'}
-    if p.is_dir():
-        valid=(p/'eboot.bin').is_file() and (p/'sce_sys/param.json').is_file()
-        return {'status':'ok' if valid else 'warn','value':'Expected files present' if valid else 'Expected files missing'}
-    if p.is_file() and p.suffix.lower()=='.zar':
-        return {'status':'info','value':'ZAR exists; format and compatibility not verified'}
-    return {'status':'warn','value':'Unsupported or missing path'}
+    def result(status, kind, value, p=None, candidates=None):
+        return {'status':status,'kind':kind,'value':value,'path':str(p) if p else '', 'candidates':candidates or []}
+    if not isinstance(path,str) or not path.strip(): return result('warn','none','no_path')
+    try:
+        p=P(path.strip()).expanduser().resolve()
+        def extracted(d):
+            return d.is_dir() and (d/'eboot.bin').is_file() and (d/'sce_sys/param.json').is_file()
+        def file_kind(d):
+            return d.suffix.lower()[1:] if d.is_file() and d.suffix.lower() in ('.zar','.pkg') else None
+        def classify(d):
+            if extracted(d): return result('ok','extracted','structure_present',d)
+            kind=file_kind(d)
+            if kind: return result('info',kind,'archive_present',d)
+            return None
+        direct=classify(p)
+        if direct: return direct
+        if p.is_dir():
+            matches=[]
+            for child in sorted(p.iterdir(),key=lambda x:x.name.casefold()):
+                item=classify(child)
+                if item: matches.append(item)
+                if len(matches)>=100: break
+            if len(matches)==1: return matches[0]
+            if matches: return result('warn','multiple','choose_candidate',p,matches)
+            return result('warn','unknown','missing_structure',p)
+        return result('warn','unknown','missing_path',p)
+    except (OSError,ValueError,RuntimeError):
+        return result('warn','unknown','unreadable')
 class Handler(BaseHTTPRequestHandler):
     def send(self,data,kind='application/json',status=200):
         body=data if isinstance(data,bytes) else json.dumps(data).encode()
