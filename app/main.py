@@ -166,17 +166,24 @@ def desktop():
     import tkinter as tk
     from tkinter import ttk, filedialog, messagebox
     import threading, queue
+    from tkinter import font as tkfont
     root=tk.Tk()
     root.title('BC250 Beach Setup')
-    root.geometry('1180x790')
-    root.minsize(850,600)
-    BG='#0b111c'; SIDE='#101a29'; PANEL='#142030'; BORDER='#253649'
-    TEXT='#e9f1fa'; MUTED='#91a5bb'; ACCENT='#42dbc5'; DARK='#102e31'
-    GREEN='#62dfa0'; AMBER='#f2bd64'
-    FONT='DejaVu Sans'
+    root.geometry('1200x820')
+    root.minsize(900,650)
+    BG='#101218'; SIDE='#151821'; PANEL='#1b202b'; BORDER='#303747'
+    TEXT='#edf0f7'; MUTED='#a5afc2'; ACCENT='#66ddc7'; DARK='#263a3d'
+    GREEN='#70dfa9'; AMBER='#f1bf76'
+    FONT=tkfont.nametofont('TkDefaultFont').actual('family')
     root.configure(bg=BG)
     style=ttk.Style(root); style.theme_use('clam')
-    style.configure('Beach.Vertical.TScrollbar',background=BORDER,troughcolor=BG,arrowcolor=MUTED,bordercolor=BG,lightcolor=BORDER,darkcolor=BORDER)
+    style.configure('Beach.Vertical.TScrollbar',background=BORDER,troughcolor=BG,arrowcolor=MUTED,bordercolor=BG,lightcolor=BORDER,darkcolor=BORDER,width=10,arrowsize=9)
+    style.configure('Beach.TCombobox',fieldbackground=PANEL,background=BORDER,foreground=TEXT,arrowcolor=TEXT,bordercolor=BORDER,padding=6)
+    style.map('Beach.TCombobox',fieldbackground=[('readonly',PANEL)],foreground=[('readonly',TEXT)],selectbackground=[('readonly',PANEL)],selectforeground=[('readonly',TEXT)])
+    root.option_add('*TCombobox*Listbox.background',PANEL)
+    root.option_add('*TCombobox*Listbox.foreground',TEXT)
+    root.option_add('*TCombobox*Listbox.selectBackground',DARK)
+    root.option_add('*TCombobox*Listbox.selectForeground',ACCENT)
     cfg=P(os.environ.get('XDG_CONFIG_HOME',str(P.home()/'.config')))/'bc250-beach-setup'/'settings.json'
     try: saved=json.loads(cfg.read_text())
     except (OSError,ValueError): saved={}
@@ -195,37 +202,109 @@ def desktop():
             cfg.write_text(json.dumps({'lang':lang.get(),'path':path.get(),'emulator':emu_path.get(),'gamescope':gs.get(),'resolution':resolution.get(),'refresh':hz.get(),'fullscreen':fullscreen.get()}))
         except OSError: pass
     def frame(parent,bg=BG,**kw): return tk.Frame(parent,bg=bg,**kw)
-    def label(parent,text='',size=11,color=TEXT,bg=BG,bold=False,**kw):
+    def label(parent,text='',size=10,color=TEXT,bg=BG,bold=False,**kw):
         return tk.Label(parent,text=text,font=(FONT,size,'bold' if bold else 'normal'),fg=color,bg=bg,anchor='w',**kw)
+    def rounded(canvas,x1,y1,x2,y2,r,fill,outline=''):
+        r=max(0,min(r,(x2-x1)/2,(y2-y1)/2))
+        points=[x1+r,y1,x2-r,y1,x2,y1,x2,y1+r,x2,y2-r,x2,y2,x2-r,y2,x1+r,y2,x1,y2,x1,y2-r,x1,y1+r,x1,y1]
+        return canvas.create_polygon(points,smooth=True,splinesteps=24,fill=fill,outline=outline)
+    class RoundButton(tk.Canvas):
+        def __init__(self,parent,text,cmd,primary=False,bg=PANEL):
+            super().__init__(parent,bg=parent.cget('bg'),highlightthickness=0,bd=0,takefocus=1,cursor='hand2')
+            self.caption=text; self.command=cmd; self.fill=ACCENT if primary else bg
+            self.fg='#102a28' if primary else TEXT; self.primary=primary
+            self.anchor='center'; self.px=14; self.py=8; self.disabled=False
+            self.hover=False; self.focused=False; self.pressed=False
+            self.font=tkfont.Font(family=FONT,size=10,weight='normal')
+            self.bind('<Configure>',lambda e:self.paint())
+            self.bind('<Enter>',lambda e:self.mark('hover',True))
+            self.bind('<Leave>',lambda e:self.mark('hover',False))
+            self.bind('<FocusIn>',lambda e:self.mark('focused',True))
+            self.bind('<FocusOut>',lambda e:self.mark('focused',False))
+            self.bind('<ButtonPress-1>',self.press)
+            self.bind('<ButtonRelease-1>',self.release)
+            self.bind('<Return>',self.invoke); self.bind('<space>',self.invoke)
+            self.resize()
+        def mark(self,key,value):
+            setattr(self,key,value); self.paint()
+        def press(self,event):
+            if not self.disabled: self.focus_set(); self.mark('pressed',True)
+        def release(self,event):
+            was=self.pressed; self.mark('pressed',False)
+            if was and 0<=event.x<self.winfo_width() and 0<=event.y<self.winfo_height(): self.invoke()
+        def invoke(self,event=None):
+            if not self.disabled: self.command()
+            return 'break'
+        def resize(self):
+            super().configure(width=self.font.measure(self.caption)+2*self.px+4,height=max(34,self.font.metrics('linespace')+2*self.py+4))
+            self.paint()
+        def configure(self,cnf=None,**kw):
+            if cnf is not None:
+                if not isinstance(cnf,dict): return super().configure(cnf,**kw)
+                kw={**cnf,**kw}
+            for key,attr in [('text','caption'),('bg','fill'),('fg','fg'),('anchor','anchor'),('padx','px'),('pady','py')]:
+                if key in kw: setattr(self,attr,kw.pop(key))
+            if 'state' in kw: self.disabled=kw.pop('state')=='disabled'
+            if kw: super().configure(**kw)
+            self.resize()
+        config=configure
+        def paint(self):
+            self.delete('all')
+            w=max(self.winfo_width(),int(self.cget('width'))); h=max(self.winfo_height(),int(self.cget('height')))
+            bg=self.fill
+            if self.disabled: bg=BORDER
+            elif self.pressed: bg=DARK if not self.primary else '#43bfa9'
+            elif self.hover: bg='#7be9d7' if self.primary else '#303c4a'
+            rounded(self,1,1,w-1,h-1,10,bg,ACCENT if self.focused and not self.disabled else '')
+            self.create_text(self.px+2 if self.anchor=='w' else w/2,h/2,text=self.caption,anchor='w' if self.anchor=='w' else 'center',fill=MUTED if self.disabled else self.fg,font=self.font)
     def button(parent,text,cmd,primary=False,bg=PANEL):
-        return tk.Button(parent,text=text,command=cmd,bg=ACCENT if primary else bg,fg='#092326' if primary else TEXT,activebackground='#77efdb' if primary else BORDER,activeforeground='#092326' if primary else TEXT,relief='flat',bd=0,highlightthickness=0,padx=13,pady=9,font=(FONT,10,'bold'),cursor='hand2')
+        return RoundButton(parent,text,cmd,primary,bg)
+    def surface(parent,bg=PANEL,radius=12):
+        shell=tk.Canvas(parent,bg=parent.cget('bg'),highlightthickness=0,bd=0,height=1)
+        inner=frame(shell,bg)
+        item=shell.create_window(radius,6,window=inner,anchor='nw',tags='body')
+        def redraw(event=None):
+            width=max(2*radius+1,shell.winfo_width())
+            height=max(1,inner.winfo_reqheight()+12)
+            if int(shell.cget('height'))!=height: shell.configure(height=height)
+            shell.itemconfigure(item,width=max(1,width-2*radius))
+            shell.delete('shape')
+            shape=rounded(shell,0,0,width,height,radius,bg)
+            shell.addtag_withtag('shape',shape); shell.tag_lower('shape')
+        shell.bind('<Configure>',redraw); inner.bind('<Configure>',redraw)
+        return shell,inner
+    def field(parent,var):
+        holder=frame(parent,BG)
+        ent=tk.Entry(holder,textvariable=var,bg=BG,fg=TEXT,insertbackground=TEXT,relief='flat',bd=0,font=(FONT,10),highlightthickness=1,highlightcolor=ACCENT,highlightbackground=BORDER)
+        ent.pack(fill='x',ipady=8)
+        return holder,ent
     shell=frame(root); shell.pack(fill='both',expand=True)
-    side=frame(shell,SIDE,width=205); side.pack(side='left',fill='y'); side.pack_propagate(False)
-    brand=frame(side,SIDE); brand.pack(fill='x',padx=20,pady=(26,30))
-    label(brand,'BC250',24,ACCENT,SIDE,True).pack(anchor='w')
-    label(brand,'BEACH SETUP',12,TEXT,SIDE,True).pack(anchor='w')
-    label(brand,'DESKTOP  /  ALPHA',8,MUTED,SIDE).pack(anchor='w',pady=(9,0))
+    side=frame(shell,SIDE,width=220); side.pack(side='left',fill='y'); side.pack_propagate(False)
+    brand=frame(side,SIDE); brand.pack(fill='x',padx=24,pady=(26,26))
+    label(brand,'BC250',21,ACCENT,SIDE,True).pack(anchor='w')
+    label(brand,'Beach Setup',11,TEXT,SIDE,True).pack(anchor='w')
+    label(brand,'DESKTOP  /  0.6 ALPHA',8,MUTED,SIDE).pack(anchor='w',pady=(9,0))
     nav=frame(side,SIDE); nav.pack(fill='x',padx=12)
     setup_label=label(nav,size=9,color=MUTED,bg=SIDE,bold=True); setup_label.pack(anchor='w',padx=12,pady=(0,8))
-    main=frame(shell); main.pack(side='left',fill='both',expand=True,padx=24,pady=20)
+    main=frame(shell); main.pack(side='left',fill='both',expand=True,padx=28,pady=24)
     head=frame(main); head.pack(fill='x')
     headings=frame(head); headings.pack(side='left',fill='x',expand=True)
-    title=label(headings,size=23,bold=True); title.pack(anchor='w')
-    subtitle=label(headings,size=10,color=MUTED); subtitle.pack(anchor='w',pady=(4,0))
+    title=label(headings,size=19,bold=True); title.pack(anchor='w')
+    subtitle=label(headings,size=9,color=MUTED); subtitle.pack(anchor='w',pady=(4,0))
     refresh=button(head,'',lambda:start_scan()); refresh.pack(side='right',anchor='n')
     resolve_btn=button(head,'',lambda:resolve_pending(),True); resolve_btn.pack(side='right',anchor='n',padx=8)
-    cards=frame(main); cards.pack(fill='x',pady=(22,16))
+    cards=frame(main); cards.pack(fill='x',pady=(24,14))
     card_titles=[]; card_values=[]; card_notes=[]
     for i in range(4):
         cards.columnconfigure(i,weight=1,uniform='cards')
-        card=frame(cards,PANEL,highlightbackground=BORDER,highlightthickness=1)
-        card.grid(row=0,column=i,sticky='nsew',padx=(0 if i==0 else 5,0 if i==3 else 5))
-        a=label(card,size=9,color=MUTED,bg=PANEL,bold=True); a.pack(fill='x',padx=13,pady=(12,4)); card_titles.append(a)
-        b=label(card,'—',17,ACCENT,PANEL,True); b.pack(fill='x',padx=13); card_values.append(b)
-        c=label(card,size=9,color=MUTED,bg=PANEL); c.pack(fill='x',padx=13,pady=(5,12)); card_notes.append(c)
-    statusbar=frame(main,PANEL); statusbar.pack(fill='x',pady=(0,12))
-    status_text=label(statusbar,size=10,bg=PANEL,bold=True); status_text.pack(side='left',padx=12,pady=10)
-    progress=tk.Canvas(statusbar,width=150,height=8,bg=PANEL,highlightthickness=0); progress.pack(side='right',padx=12)
+        shell_card,card=surface(cards)
+        shell_card.grid(row=0,column=i,sticky='nsew',padx=(0 if i==0 else 6,0 if i==3 else 6))
+        a=label(card,size=9,color=MUTED,bg=PANEL,bold=True); a.pack(fill='x',padx=3,pady=(8,5)); card_titles.append(a)
+        b=label(card,'—',14,TEXT,PANEL,True); b.pack(fill='x',padx=3); card_values.append(b)
+        c=label(card,size=9,color=MUTED,bg=PANEL); c.pack(fill='x',padx=3,pady=(5,8)); card_notes.append(c)
+    statusbar=frame(main); statusbar.pack(fill='x',pady=(0,14))
+    status_text=label(statusbar,size=10,color=MUTED); status_text.pack(side='left',pady=6)
+    progress=tk.Canvas(statusbar,width=150,height=8,bg=BG,highlightthickness=0); progress.pack(side='right',padx=12)
     body=frame(main); body.pack(fill='both',expand=True)
     canvas=tk.Canvas(body,bg=BG,highlightthickness=0)
     scroll=ttk.Scrollbar(body,orient='vertical',command=canvas.yview,style='Beach.Vertical.TScrollbar')
@@ -313,19 +392,19 @@ def desktop():
         except queue.Empty: pass
         root.after(100,poll)
     def section(pt,en):
-        label(content,tr(pt,en),13,TEXT,BG,True).pack(fill='x',pady=(10,8))
+        label(content,tr(pt,en),12,TEXT,BG,True).pack(fill='x',pady=(16,10))
     def message(text):
-        box=frame(content,PANEL,highlightbackground=BORDER,highlightthickness=1); box.pack(fill='x',pady=4)
+        outer,box=surface(content); outer.pack(fill='x',pady=5)
         label(box,text,10,MUTED,PANEL,wraplength=max(360,canvas.winfo_width()-44),justify='left').pack(fill='x',padx=14,pady=14)
     def row(name,status,value,action=None,action_label=None):
-        box=frame(content,PANEL,highlightbackground=BORDER,highlightthickness=1); box.pack(fill='x',pady=3)
+        outer,box=surface(content); outer.pack(fill='x',pady=3)
         colors={'ok':GREEN,'warn':AMBER,'info':MUTED}
         color=colors.get(status,MUTED)
-        mark=label(box,'●',12,color,PANEL); mark.pack(side='left',padx=(13,9))
-        words=frame(box,PANEL); words.pack(side='left',fill='both',expand=True,pady=9)
-        label(words,name,11,TEXT,PANEL,True).pack(fill='x')
+        mark=label(box,'●',10,color,PANEL); mark.pack(side='left',padx=(2,10))
+        words=frame(box,PANEL); words.pack(side='left',fill='both',expand=True,pady=7)
+        label(words,name,10,TEXT,PANEL,True).pack(fill='x')
         val=str(value).replace('\n',' | ')
-        label(words,val[:180]+('…' if len(val)>180 else ''),9,MUTED,PANEL,wraplength=max(260,canvas.winfo_width()-240),justify='left').pack(fill='x',pady=(3,0))
+        label(words,val[:180]+('…' if len(val)>180 else ''),9,MUTED,PANEL,wraplength=max(180,canvas.winfo_width()-290),justify='left').pack(fill='x',pady=(3,0))
         if action: button(box,action_label or tr('Configurar','Configure'),action,bg=BORDER).pack(side='right',padx=(0,12),pady=8)
         else:
             tag={'ok':'OK','warn':tr('ATENÇÃO','CHECK'),'info':'INFO'}.get(status,'INFO')
@@ -385,22 +464,27 @@ def desktop():
         if state['busy'] or not state['data']: return
         plan=pending_plan(state['data'],state['game'],emulator_path(emu_path.get()),gs.get())
         win=tk.Toplevel(root); win.title(tr('Resolver pendências','Resolve pending checks'))
-        win.configure(bg=BG); win.geometry('680x580'); win.minsize(540,420); win.transient(root); win.grab_set()
-        outer=frame(win); outer.pack(fill='both',expand=True,padx=18,pady=16)
-        label(outer,tr('Resolver pendências','Resolve pending checks'),20,ACCENT,BG,True).pack(fill='x')
+        win.configure(bg=BG); win.geometry('720x610'); win.minsize(560,460); win.transient(root); win.grab_set()
+        outer=frame(win); outer.pack(fill='both',expand=True,padx=24,pady=22)
+        label(outer,tr('Resolver pendências','Resolve pending checks'),17,TEXT,BG,True).pack(fill='x')
         label(outer,tr('Somente ações verificadas; sem atualização geral.','Verified actions only; no full system upgrade.'),10,MUTED).pack(fill='x',pady=(4,10))
-        count=label(outer,'0%',20,ACCENT,BG,True); count.pack(anchor='w')
+        count=label(outer,'0%',18,ACCENT,BG,True); count.pack(anchor='w')
         style.configure('Beach.Horizontal.TProgressbar',troughcolor=PANEL,background=ACCENT,bordercolor=PANEL,lightcolor=ACCENT,darkcolor=ACCENT)
-        bar=ttk.Progressbar(outer,maximum=max(1,len(plan)),style='Beach.Horizontal.TProgressbar'); bar.pack(fill='x',pady=(4,8))
+        bar=tk.Canvas(outer,height=8,bg=BG,highlightthickness=0); bar.pack(fill='x',pady=(6,12))
+        processed=0
+        def paint_batch(event=None):
+            w=max(1,bar.winfo_width()); bar.delete('all'); rounded(bar,0,0,w,8,4,BORDER)
+            if processed: rounded(bar,0,0,w*processed/max(1,len(plan)),8,4,ACCENT)
+        bar.bind('<Configure>',paint_batch)
         summary=label(outer,tr('Revise as ações antes de iniciar.','Review actions before starting.'),10,MUTED); summary.pack(fill='x')
-        listbox=tk.Listbox(outer,height=7,bg=PANEL,fg=TEXT,relief='flat',font=(FONT,10),selectbackground=BORDER)
+        listbox=tk.Listbox(outer,height=7,bg=PANEL,fg=TEXT,relief='flat',font=(FONT,10),selectbackground=BORDER,highlightthickness=0,bd=0,activestyle='none',selectforeground=TEXT)
         listbox.pack(fill='both',expand=True,pady=8)
         def name(k):
             return tr(*names.get(k,('Diretório do jogo','Game directory') if k=='game' else ('Gamescope','Gamescope') if k=='gamescope' else (k,k)))
         for k,pkg in plan:
             listbox.insert('end',name(k)+'  —  '+(tr('Instalar ','Install ')+pkg if pkg else tr('Ação manual','Manual action')))
         label(outer,tr('Terminal de operações · somente leitura','Operation terminal · read only'),10,MUTED,BG,True).pack(fill='x')
-        terminal=tk.Text(outer,height=7,bg='#09121e',fg=TEXT,relief='flat',font=('DejaVu Sans Mono',9),wrap='word',state='disabled')
+        terminal=tk.Text(outer,height=7,bg='#09121e',fg=TEXT,relief='flat',font=('DejaVu Sans Mono',9),wrap='word',state='disabled',padx=12,pady=10,highlightthickness=0)
         terminal.pack(fill='x',pady=(5,8))
         actions=frame(outer); actions.pack(fill='x')
         active=False; done=False; events=queue.Queue()
@@ -445,7 +529,7 @@ def desktop():
             start_btn.configure(text=tr('Revisar pendências','Review pending checks'))
         win.protocol('WM_DELETE_WINDOW',close)
         def pump():
-            nonlocal active,done
+            nonlocal active,done,processed
             if not win.winfo_exists(): return
             try:
                 while True:
@@ -459,7 +543,7 @@ def desktop():
                         i,key,pkg,verified=value
                         status=tr('Dependência disponível','Dependency available') if verified else tr('Ainda pendente','Still pending')
                         listbox.delete(i); listbox.insert(i,name(key)+'  —  '+status)
-                        bar['value']=i+1; count.configure(text=str(round(100*(i+1)/max(1,len(plan))))+'%')
+                        processed=i+1; paint_batch(); count.configure(text=str(round(100*(i+1)/max(1,len(plan))))+'%')
                     elif kind in ('result','scan_error'):
                         active=False; done=True; close_btn.configure(state='normal')
                         if kind=='result':
@@ -501,7 +585,8 @@ def desktop():
             card_titles[i].configure(text=tr(pt,en)); card_values[i].configure(text=values[i]); card_notes[i].configure(text=tr(npt,nen))
         ok=sum(r['status']=='ok' for r in rows)
         status_text.configure(text=tr('Analisando hardware…','Scanning hardware…') if state['busy'] else tr('Verificações positivas','Positive checks')+': '+str(ok)+' / '+str(len(rows)))
-        progress.delete('all'); progress.create_rectangle(0,0,150,8,fill=BORDER,width=0); progress.create_rectangle(0,0,150*ok/max(1,len(rows)),8,fill=ACCENT,width=0)
+        progress.delete('all'); rounded(progress,0,0,150,8,4,BORDER)
+        if ok: rounded(progress,0,0,150*ok/max(1,len(rows)),8,4,ACCENT)
         update_footer()
         if state['error']: message(state['error'])
         if p=='setup':
@@ -520,8 +605,8 @@ def desktop():
             message(tr('Compatibilidade do jogo não confirmada.','Game compatibility is not established.'))
         elif p=='files':
             section('Localização do emulador','Emulator location')
-            ep=frame(content,PANEL); ep.pack(fill='x',pady=4)
-            entry=tk.Entry(ep,textvariable=emu_path,bg=BG,fg=TEXT,insertbackground=TEXT,relief='flat',font=(FONT,11)); entry.pack(fill='x',padx=14,pady=14,ipady=9)
+            ep_shell,ep=surface(content); ep_shell.pack(fill='x',pady=5)
+            holder,entry=field(ep,emu_path); holder.pack(fill='x',padx=4,pady=12)
             eb=frame(ep,PANEL); eb.pack(fill='x',padx=14,pady=(0,14))
             button(eb,tr('Executável / AppImage','Executable / AppImage'),lambda:pick_emulator(),True).pack(side='left',padx=(0,6))
             button(eb,tr('Escolher pasta','Browse folder'),lambda:pick_emulator(True)).pack(side='left',padx=6)
@@ -530,19 +615,19 @@ def desktop():
             row(tr('Executável detectado','Detected executable'),'ok' if exe else 'warn',exe or tr('Selecione o executável local','Select local executable'),lambda:pick_emulator(),tr('Corrigir','Fix'))
             section('Gamescope · perfil de janela','Gamescope · window profile')
             row('Gamescope','ok' if shutil.which('gamescope') else 'warn',shutil.which('gamescope') or tr('Não encontrado','Not found'),install_gamescope if not shutil.which('gamescope') else None,tr('Corrigir','Fix'))
-            gb=frame(content,PANEL); gb.pack(fill='x',pady=4)
+            gb_shell,gb=surface(content); gb_shell.pack(fill='x',pady=5)
             for text,var in [(tr('Usar Gamescope','Use Gamescope'),gs),(tr('Tela cheia','Fullscreen'),fullscreen)]:
                 tk.Checkbutton(gb,text=text,variable=var,bg=PANEL,fg=TEXT,selectcolor=BG,activebackground=PANEL,activeforeground=TEXT).pack(anchor='w',padx=12,pady=4)
             fields=frame(gb,PANEL); fields.pack(fill='x',padx=12,pady=8)
             label(fields,tr('Resolução','Resolution'),10,bg=PANEL).pack(side='left',padx=(0,6))
-            ttk.Combobox(fields,textvariable=resolution,values=('1280x720','1600x900','1920x1080','2560x1440','3840x2160'),state='readonly',width=13).pack(side='left')
+            ttk.Combobox(fields,style='Beach.TCombobox',textvariable=resolution,values=('1280x720','1600x900','1920x1080','2560x1440','3840x2160'),state='readonly',width=13).pack(side='left')
             label(fields,'Hz',10,bg=PANEL).pack(side='left',padx=8)
-            ttk.Combobox(fields,textvariable=hz,values=('30','40','45','60','90','120','144'),state='readonly',width=6).pack(side='left')
+            ttk.Combobox(fields,style='Beach.TCombobox',textvariable=hz,values=('30','40','45','60','90','120','144'),state='readonly',width=6).pack(side='left')
             button(gb,tr('Salvar perfil','Save profile'),save_launch,True).pack(anchor='w',padx=12,pady=8)
             button(gb,tr('Criar atalho do emulador','Create emulator shortcut'),create_shortcut).pack(anchor='w',padx=12,pady=(0,12))
             section('Localização do jogo','Game location')
-            box=frame(content,PANEL); box.pack(fill='x',pady=4)
-            ent=tk.Entry(box,textvariable=path,bg=BG,fg=TEXT,insertbackground=TEXT,relief='flat',font=(FONT,11)); ent.pack(fill='x',padx=14,pady=14,ipady=9)
+            file_shell,box=surface(content); file_shell.pack(fill='x',pady=5)
+            holder,ent=field(box,path); holder.pack(fill='x',padx=4,pady=12)
             ent.bind('<Return>',lambda e:check_path())
             buttons=frame(box,PANEL); buttons.pack(fill='x',padx=14,pady=(0,14))
             button(buttons,tr('Escolher pasta','Browse folder'),lambda:pick(True),True).pack(side='left',padx=(0,6))
