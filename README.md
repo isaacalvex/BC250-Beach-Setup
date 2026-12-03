@@ -5,7 +5,7 @@ A native Linux desktop readiness and diagnostic application for AMD BC-250 on **
 
 ![Redesigned desktop interface preview](assets/preview.svg)
 
-*Illustrative reconstruction of the earlier dashboard layout; hardware values are examples, not a live screenshot. The current guided navigation separates utilities from setup steps.*
+*Illustrative reconstruction of an earlier dashboard layout; not a live screenshot. Version 0.6 redesigns the native interface with rounded controls, softer panels, system typography, responsive hardware cards and guided navigation.*
 
 ## Install (alpha)
 
@@ -28,7 +28,7 @@ The same command installs or updates the application. Existing application files
 - Correction buttons for pending checks, plus a batch resolution dialog with per-item progress, read-only output, and system-managed authentication.
 - On CachyOS, batch repair can install missing Vulkan tools and optional Gamescope using the existing package databases, after user approval. Other checks remain manual where a validated automatic action is unavailable. Bazzite batch repair currently reports manual actions. A graphical Polkit authentication agent is required for batch package installation. No passwords are captured.
 - Separate local emulator and game paths, optional Gamescope resolution/refresh/fullscreen preferences, and a separate emulator desktop shortcut.
-- Hardware summary cards, scrollable checklist and collapsible operation log.
+- Responsive hardware cards, rounded controls and surfaces, system typography, scrollable checklist and collapsible operation log.
 - Native folder and file picker.
 
 ## Limitations
