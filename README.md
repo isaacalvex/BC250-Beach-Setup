@@ -18,6 +18,16 @@ Then open the desktop shortcut or run:
 
 The installer replaces old application files and recognized setup shortcuts, preserves preferences and the separate emulator shortcut, and validates downloaded Python source. On CachyOS, missing dependencies are handled using the existing package database; no forced system upgrade or database refresh. On Bazzite, missing bootstrap packages may require a new deployment, reboot and rerun.
 
+## Run all
+
+Select `[A]` in the terminal menu or run:
+
+```bash
+~/.local/bin/bc250-beach-setup --all
+```
+
+The interactive batch mode checks the distribution and architecture, lists missing supported packages, requests approval for one grouped package transaction, reuses saved local paths, prompts for optional Gamescope preferences and shortcut creation, and rechecks outstanding items. It stops after package failure or when a reboot is needed. It does not force a system upgrade. Kernel, bootloader, memory configuration, emulator installation and unavailable game files are not automated; incomplete checks are reported and the direct command returns a nonzero status.
+
 ## Guided setup
 
 1. Detect distribution, kernel, AMD GPU, memory and Vulkan readiness; report missing components and unsupported configurations.
