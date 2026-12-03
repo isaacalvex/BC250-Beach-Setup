@@ -57,3 +57,7 @@ python3 -m py_compile app/main.py
 python3 -m unittest discover -s tests
 bash -n install.sh uninstall.sh
 ```
+
+### Selecting local files
+
+Menu option `[5]` and the `[A]` workflow always list detected candidates, even when a valid selection is saved. Choose a numbered entry, use `[0]` to retain a valid selection, `[M]` to enter a path, `[R]` to rescan or `[V]` to return. The selected path and detected format are stored in Beach Setup preferences only; emulator-internal configuration is not modified.
