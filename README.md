@@ -15,7 +15,7 @@ Review [install.sh](install.sh) before running. Requires curl to download the in
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/isaacalvex/BC250-Beach-Setup/main/install.sh)"
 ```
 
-The installer creates a native desktop launcher and removes the legacy web service. Open the application menu or desktop shortcut. No browser or local HTTP server is required.
+The same command installs or updates the application. Existing application files, launcher and desktop/menu shortcuts are replaced after source integrity and syntax checks. The installer removes the legacy web service and refreshes desktop menu caches when supported. Saved language and path preferences are preserved. Close and reopen any running instance to load the update. No browser or local HTTP server is required.
 
 ## Features
 
