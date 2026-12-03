@@ -86,7 +86,8 @@ cat > "$tmp/shortcut.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=BC250 Beach Setup
-Comment=AMD BC-250 desktop diagnostics
+Comment=AMD BC-250 desktop diagnostics (0.3.0-alpha)
+X-BC250-Beach-Setup-Revision=$app_ref
 Exec="$HOME/.local/bin/bc250-beach-setup"
 Icon=utilities-system-monitor
 Terminal=false
@@ -167,11 +168,16 @@ def update_folder(folder, mode, create=False):
         if not create:
             return
         folder.mkdir(parents=True, exist_ok=True)
-    matches = [p for p in folder.glob("*.desktop") if belongs(p) and not p.is_dir()]
+    matches = [p for p in folder.glob("*.desktop") if not p.is_dir() and belongs(p)]
+    if not create and not matches:
+        return
+    target = folder / canonical
+    # Replace the official shortcut first; remove only positively matched legacy files.
+    replace(target, mode)
     for path in matches:
-        replace(path, mode)
-    if create and not matches:
-        replace(folder / canonical, mode)
+        if path != target:
+            path.unlink()
+            print("Legacy shortcut removed:", path)
 menu = data_home / "applications"
 update_folder(menu, 0o644, True)
 old_menu = home / ".local/share/applications"
