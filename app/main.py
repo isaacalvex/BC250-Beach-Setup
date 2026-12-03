@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import argparse, json, os, platform, shutil, subprocess, pathlib, re, tempfile
+import argparse, json, os, platform, shutil, subprocess, pathlib, re, tempfile, sys, shlex
 P=pathlib.Path
 ROOT=P(__file__).resolve().parent
 def read(path):
@@ -155,513 +155,195 @@ def pending_plan(data, game, emulator, gamescope_enabled, which=shutil.which):
     if 'gamescope' in keys and package_action(data.get('os'),'gamescope',which): packages['gamescope']='gamescope'
     return [(key,packages.get(key)) for key in keys]
 
-def desktop():
-    import tkinter as tk
-    from tkinter import ttk, filedialog, messagebox
-    import threading, queue
-    from tkinter import font as tkfont
-    root=tk.Tk()
-    root.title('BC250 Beach Setup')
-    root.geometry('1200x820')
-    root.minsize(900,650)
-    BG='#141719'; SIDE='#1b1f21'; PANEL='#222729'; BORDER='#41494a'
-    TEXT='#e2e8e8'; MUTED='#b4bfc0'; ACCENT='#9ad8ce'; DARK='#2d4c49'
-    GREEN='#a1d7b2'; AMBER='#f4b8b5'
-    FONT=tkfont.nametofont('TkDefaultFont').actual('family')
-    root.configure(bg=BG)
-    style=ttk.Style(root); style.theme_use('clam')
-    style.configure('Beach.Vertical.TScrollbar',background=BORDER,troughcolor=BG,arrowcolor=MUTED,bordercolor=BG,lightcolor=BORDER,darkcolor=BORDER,width=10,arrowsize=9)
-    style.configure('Beach.TCombobox',fieldbackground=PANEL,background=BORDER,foreground=TEXT,arrowcolor=TEXT,bordercolor=BORDER,padding=6)
-    style.map('Beach.TCombobox',fieldbackground=[('readonly',PANEL)],foreground=[('readonly',TEXT)],selectbackground=[('readonly',PANEL)],selectforeground=[('readonly',TEXT)])
-    root.option_add('*TCombobox*Listbox.background',PANEL)
-    root.option_add('*TCombobox*Listbox.foreground',TEXT)
-    root.option_add('*TCombobox*Listbox.selectBackground',DARK)
-    root.option_add('*TCombobox*Listbox.selectForeground',ACCENT)
-    cfg=P(os.environ.get('XDG_CONFIG_HOME',str(P.home()/'.config')))/'bc250-beach-setup'/'settings.json'
-    try: saved=json.loads(cfg.read_text())
-    except (OSError,ValueError): saved={}
-    if not isinstance(saved,dict): saved={}
-    lang=tk.StringVar(value=saved.get('lang') if saved.get('lang') in ('pt','en') else 'pt')
-    path=tk.StringVar(value=str(saved.get('path','')))
-    emu_path=tk.StringVar(value=str(saved.get('emulator','') or emulator_path('')))
-    gs=tk.BooleanVar(value=bool(saved.get('gamescope',False)))
-    resolution=tk.StringVar(value=str(saved.get('resolution','1920x1080')))
-    hz=tk.StringVar(value=str(saved.get('refresh','60')))
-    fullscreen=tk.BooleanVar(value=bool(saved.get('fullscreen',False)))
-    def tr(pt,en): return pt if lang.get()=='pt' else en
+VERSION='1.1.0-alpha'
+CFG=P(os.environ.get('XDG_CONFIG_HOME',str(P.home()/'.config')))/'bc250-beach-setup'/'settings.json'
+def load_settings():
+    try:
+        data=json.loads(CFG.read_text())
+        if isinstance(data,dict): return data
+    except (OSError,ValueError): pass
+    return {}
+def store_settings(data):
+    CFG.parent.mkdir(parents=True,exist_ok=True)
+    fd,tmp=tempfile.mkstemp(prefix='.settings-',dir=CFG.parent)
+    try:
+        with os.fdopen(fd,'w') as stream: json.dump(data,stream,ensure_ascii=False,indent=2)
+        os.replace(tmp,CFG)
+    finally:
+        if os.path.exists(tmp): os.unlink(tmp)
+def terminal_package(osname, key, which=shutil.which):
+    pkg={'vulkan':'vulkan-tools','gamescope':'gamescope'}.get(key)
+    if not pkg or not which('sudo'): return None
+    if osname=='CachyOS' and which('pacman'):
+        return [which('sudo'),which('pacman'),'-S','--needed',pkg]
+    if osname=='Bazzite' and which('rpm-ostree'):
+        return [which('sudo'),which('rpm-ostree'),'install','--idempotent',pkg]
+    return None
+def terminal():
+    s=load_settings()
+    if s.get('lang') not in ('pt','en'): s['lang']='pt'
+    color=sys.stdout.isatty() and os.environ.get('TERM') not in ('dumb',None) and 'NO_COLOR' not in os.environ
+    def tr(pt,en): return pt if s['lang']=='pt' else en
+    def paint(t,n): return '\033['+str(n)+'m'+str(t)+'\033[0m' if color else str(t)
+    def pause(): input('\n'+tr('Enter para voltar...','Press Enter to return...'))
     def save():
+        try: store_settings(s); return True
+        except OSError as e: print(paint(tr('Não foi possível salvar: ','Could not save: ')+str(e),31)); return False
+    def confirm(msg): return input(msg+' [s/y/N] ').strip().lower() in ('s','sim','y','yes')
+    def heading(title):
+        if color: print('\033[2J\033[H',end='')
+        width=min(76,max(40,shutil.get_terminal_size((76,24)).columns))
+        print(paint('═'*width,36))
+        print(paint(' BC250 BEACH SETUP  ·  '+VERSION,96))
+        print(' '+title)
+        print(paint('═'*width,36))
+    def local_exe():
+        found=emulator_path(str(s.get('emulator','')))
+        if found and not s.get('emulator'):
+            s['emulator']=found; save()
+        return found
+    def check():
+        d=scan()
+        exe=local_exe()
+        for row in d['rows']:
+            if row['key']=='emulator': row.update(status='ok' if exe else 'warn',value=exe or 'Not detected')
+        g=inspect(str(s.get('path','')))
+        d['rows'].append({'key':'game','status':g['status'],'value':g.get('path') or g['value']})
+        gs=shutil.which('gamescope')
+        d['rows'].append({'key':'gamescope','status':'ok' if gs else 'warn' if s.get('gamescope') else 'info','value':gs or 'Not installed'})
+        return d
+    names={'os':('Sistema','System'),'kernel':('Kernel','Kernel'),'gpu':('GPU AMD','AMD GPU'),'vram':('VRAM','VRAM'),'gtt':('GTT','GTT'),'vulkan':('Vulkan','Vulkan'),'helper':('Serviço auxiliar','Helper service'),'emulator':('Emulador','Emulator'),'game':('Arquivos locais','Local files'),'gamescope':('Gamescope','Gamescope')}
+    def name(k): return tr(*names.get(k,(k,k)))
+    def show(d, advanced=False):
+        for r in d['rows']:
+            if not advanced and r['key'] not in names: continue
+            status=r['status']; v=str(r['value']).replace('\n',' ')
+            if r['key']=='vulkan': v=tr('RADV detectado','RADV detected') if status=='ok' else tr('Ferramenta ou driver indisponível','Tool or driver unavailable')
+            tag= {'ok':paint('[ OK ]',32),'warn':paint('[ !  ]',31),'info':paint('[ -- ]',33)}.get(status,'[ -- ]')
+            print(tag+' '+name(r['key'])+': '+v[:160])
+    def install_component(key,osname):
+        cmd=terminal_package(osname,key)
+        if not cmd:
+            print(tr('Gerenciador de pacotes ou sudo indisponível.','Package manager or sudo unavailable.')); return False
+        if key=='vulkan' and shutil.which('vulkaninfo'):
+            print(tr('A ferramenta existe; o driver precisa de diagnóstico.','Tool exists; driver needs diagnosis.')); return False
+        print('\n'+shlex.join(cmd))
+        if not confirm(tr('Autorizar instalação deste pacote?','Authorize this package installation?')): return False
         try:
-            cfg.parent.mkdir(parents=True,exist_ok=True)
-            cfg.write_text(json.dumps({'lang':lang.get(),'path':path.get(),'emulator':emu_path.get(),'gamescope':gs.get(),'resolution':resolution.get(),'refresh':hz.get(),'fullscreen':fullscreen.get()}))
-        except OSError: pass
-    if emu_path.get() and not saved.get('emulator'): save()
-    def sync_emulator():
-        current=emu_path.get().strip()
-        detected=emulator_path(current)
-        if detected and detected!=current:
-            emu_path.set(detected); save()
-        return detected
-    def frame(parent,bg=BG,**kw): return tk.Frame(parent,bg=bg,**kw)
-    def label(parent,text='',size=10,color=TEXT,bg=BG,bold=False,**kw):
-        return tk.Label(parent,text=text,font=(FONT,size,'bold' if bold else 'normal'),fg=color,bg=bg,anchor='w',**kw)
-    def rounded(canvas,x1,y1,x2,y2,r,fill,outline=''):
-        r=max(0,min(r,(x2-x1)/2,(y2-y1)/2))
-        points=[x1+r,y1,x2-r,y1,x2,y1,x2,y1+r,x2,y2-r,x2,y2,x2-r,y2,x1+r,y2,x1,y2,x1,y2-r,x1,y1+r,x1,y1]
-        return canvas.create_polygon(points,smooth=True,splinesteps=24,fill=fill,outline=outline)
-    class RoundButton(tk.Canvas):
-        def __init__(self,parent,text,cmd,primary=False,bg=PANEL):
-            super().__init__(parent,bg=parent.cget('bg'),highlightthickness=0,bd=0,takefocus=1,cursor='hand2')
-            self.caption=text; self.command=cmd; self.fill=ACCENT if primary else bg
-            self.fg='#102a28' if primary else TEXT; self.primary=primary
-            self.anchor='center'; self.px=14; self.py=8; self.disabled=False
-            self.hover=False; self.focused=False; self.pressed=False
-            self.font=tkfont.Font(family=FONT,size=10,weight='normal')
-            self.bind('<Configure>',lambda e:self.paint())
-            self.bind('<Enter>',lambda e:self.mark('hover',True))
-            self.bind('<Leave>',lambda e:self.mark('hover',False))
-            self.bind('<FocusIn>',lambda e:self.mark('focused',True))
-            self.bind('<FocusOut>',lambda e:self.mark('focused',False))
-            self.bind('<ButtonPress-1>',self.press)
-            self.bind('<ButtonRelease-1>',self.release)
-            self.bind('<Return>',self.invoke); self.bind('<space>',self.invoke)
-            self.resize()
-        def mark(self,key,value):
-            setattr(self,key,value); self.paint()
-        def press(self,event):
-            if not self.disabled: self.focus_set(); self.mark('pressed',True)
-        def release(self,event):
-            was=self.pressed; self.mark('pressed',False)
-            if was and 0<=event.x<self.winfo_width() and 0<=event.y<self.winfo_height(): self.invoke()
-        def invoke(self,event=None):
-            if not self.disabled: self.command()
-            return 'break'
-        def resize(self):
-            super().configure(width=self.font.measure(self.caption)+2*self.px+4,height=max(34,self.font.metrics('linespace')+2*self.py+4))
-            self.paint()
-        def configure(self,cnf=None,**kw):
-            if cnf is not None:
-                if not isinstance(cnf,dict): return super().configure(cnf,**kw)
-                kw={**cnf,**kw}
-            for key,attr in [('text','caption'),('bg','fill'),('fg','fg'),('anchor','anchor'),('padx','px'),('pady','py')]:
-                if key in kw: setattr(self,attr,kw.pop(key))
-            if 'state' in kw: self.disabled=kw.pop('state')=='disabled'
-            if kw: super().configure(**kw)
-            self.resize()
-        config=configure
-        def paint(self):
-            self.delete('all')
-            w=max(self.winfo_width(),int(self.cget('width'))); h=max(self.winfo_height(),int(self.cget('height')))
-            bg=self.fill
-            if self.disabled: bg=BORDER
-            elif self.pressed: bg=DARK if not self.primary else '#43bfa9'
-            elif self.hover: bg='#7be9d7' if self.primary else '#303c4a'
-            rounded(self,1,1,w-1,h-1,20,bg,ACCENT if self.focused and not self.disabled else '')
-            self.create_text(self.px+2 if self.anchor=='w' else w/2,h/2,text=self.caption,anchor='w' if self.anchor=='w' else 'center',fill=MUTED if self.disabled else self.fg,font=self.font)
-    def button(parent,text,cmd,primary=False,bg=PANEL):
-        return RoundButton(parent,text,cmd,primary,bg)
-    def surface(parent,bg=PANEL,radius=20,min_height=0):
-        shell=tk.Canvas(parent,bg=parent.cget('bg'),highlightthickness=0,bd=0,height=1)
-        inner=frame(shell,bg)
-        item=shell.create_window(radius,6,window=inner,anchor='nw',tags='body')
-        def redraw(event=None):
-            width=max(2*radius+1,shell.winfo_width())
-            height=max(min_height,inner.winfo_reqheight()+12)
-            if int(shell.cget('height'))!=height: shell.configure(height=height)
-            shell.itemconfigure(item,width=max(1,width-2*radius))
-            shell.delete('shape')
-            shape=rounded(shell,0,0,width,height,radius,bg)
-            shell.addtag_withtag('shape',shape); shell.tag_lower('shape')
-        shell.bind('<Configure>',redraw); inner.bind('<Configure>',redraw)
-        return shell,inner
-    def field(parent,var):
-        holder=frame(parent,BG)
-        ent=tk.Entry(holder,textvariable=var,bg=BG,fg=TEXT,insertbackground=TEXT,relief='flat',bd=0,font=(FONT,10),highlightthickness=1,highlightcolor=ACCENT,highlightbackground=BORDER)
-        ent.pack(fill='x',ipady=7)
-        return holder,ent
-    shell=frame(root); shell.pack(fill='both',expand=True)
-    main=frame(shell); main.pack(fill='both',expand=True,padx=28,pady=22)
-    head=frame(main); head.pack(fill='x')
-    headings=frame(head); headings.pack(side='left',fill='x',expand=True)
-    title=label(headings,size=18,bold=True); title.pack(anchor='w')
-    subtitle=label(headings,size=9,color=MUTED); subtitle.pack(anchor='w',pady=(4,0))
-    top_nav=frame(main); top_nav.pack(fill='x',pady=(16,12))
-    toolbar=frame(main); toolbar.pack(fill='x',pady=(4,0))
-    refresh=button(toolbar,'',lambda:start_scan()); refresh.pack(side='right')
-    resolve_btn=button(toolbar,'',lambda:resolve_pending(),True); resolve_btn.pack(side='right',padx=(0,8))
-    statusbar=frame(main); statusbar.pack(fill='x',pady=(10,12))
-    status_text=label(statusbar,size=10,color=MUTED); status_text.pack(side='left',pady=6)
-    progress=tk.Canvas(statusbar,width=150,height=8,bg=BG,highlightthickness=0); progress.pack(side='right',padx=12)
-    body=frame(main); body.pack(fill='both',expand=True)
-    canvas=tk.Canvas(body,bg=BG,highlightthickness=0)
-    scroll=ttk.Scrollbar(body,orient='vertical',command=canvas.yview,style='Beach.Vertical.TScrollbar')
-    canvas.configure(yscrollcommand=scroll.set); scroll.pack(side='right',fill='y'); canvas.pack(side='left',fill='both',expand=True)
-    content=frame(canvas); window=canvas.create_window((0,0),window=content,anchor='nw')
-    content.bind('<Configure>',lambda e:canvas.configure(scrollregion=canvas.bbox('all')))
-    canvas.bind('<Configure>',lambda e:canvas.itemconfigure(window,width=e.width))
-    def wheel(e):
-        if e.num==4: canvas.yview_scroll(-3,'units')
-        elif e.num==5: canvas.yview_scroll(3,'units')
-        elif e.delta: canvas.yview_scroll(-int(e.delta/120),'units')
-    canvas.bind_all('<Button-4>',wheel); canvas.bind_all('<Button-5>',wheel); canvas.bind_all('<MouseWheel>',wheel)
-    footer=frame(main); footer.pack(fill='x',pady=(10,0))
-    logs=frame(main,PANEL)
-    log_text=tk.Text(logs,height=8,bg='#09121e',fg=TEXT,insertbackground=TEXT,relief='flat',font=('DejaVu Sans Mono',10),wrap='word',padx=10,pady=8)
-    log_text.pack(fill='both',expand=True,padx=1,pady=1); log_text.configure(state='disabled')
-    expanded=False
-    def log(s):
-        log_text.configure(state='normal'); log_text.insert('end',str(s)+'\n'); log_text.see('end'); log_text.configure(state='disabled')
-    def toggle():
-        nonlocal expanded
-        expanded=not expanded
-        if expanded: logs.pack(fill='x',before=footer,pady=(8,0))
-        else: logs.pack_forget()
-        update_footer()
-    toggle_btn=button(footer,'',toggle); toggle_btn.pack(side='left')
-    footnote=label(footer,size=9,color=MUTED); footnote.pack(side='right')
-    next_btn=button(footer,'',lambda:move_step(1),True)
-    prev_btn=button(footer,'',lambda:move_step(-1))
-    def update_footer():
-        toggle_btn.configure(text=('▾  ' if expanded else '▸  ')+tr('Terminal de operações','Operation log'))
-        footnote.configure(text=tr('Diagnóstico experimental • local','Experimental diagnostics • local'))
-    state={'page':'setup','data':None,'game':inspect(path.get()),'busy':False,'error':None}
-    jobs=queue.Queue()
-    steps=[('setup','','Preparação','Setup'),('files','','Arquivos e execução','Files and launch')]
-    utilities=[('diag','','Diagnóstico','Diagnostics'),('settings','','Ajustes','Settings')]
-    pages=steps+utilities
-    nav_buttons={}
-    def switch(page):
-        state['page']=page; render(); canvas.yview_moveto(0)
-    def move_step(delta):
-        keys=[s[0] for s in steps]
-        if state['page'] in keys:
-            i=keys.index(state['page'])+delta
-            if 0<=i<len(keys): switch(keys[i])
-    for key,num,pt,en in steps:
-        b=button(top_nav,'',lambda k=key:switch(k),bg=BG)
-        b.configure(padx=14,pady=7); b.pack(side='left',padx=(0,6)); nav_buttons[key]=b
-    for key,num,pt,en in reversed(utilities):
-        b=button(top_nav,'',lambda k=key:switch(k),bg=BG)
-        b.configure(padx=12,pady=7); b.pack(side='right',padx=(6,0)); nav_buttons[key]=b
-    def change_lang():
-        lang.set('en' if lang.get()=='pt' else 'pt'); save(); render()
-    lang_btn=button(top_nav,'',change_lang,bg=PANEL); lang_btn.pack(side='right',padx=6)
-    names={'os':('Sistema operacional','Operating system'),'kernel':('Kernel Linux','Linux kernel'),'gpu':('Dispositivo gráfico','Graphics device'),'vram':('Memória VRAM','VRAM'),'gtt':('Memória GTT','GTT'),'vulkan':('Driver Vulkan','Vulkan driver'),'ttm':('Limite TTM','TTM limit'),'zswap':('Zswap','Zswap'),'swap':('Swap','Swap'),'helper':('Serviço auxiliar','Helper service'),'emulator':('KytyPS5-Native','KytyPS5-Native'),'sched_policy':('AMDGPU sched_policy','AMDGPU sched_policy'),'vm_update_mode':('AMDGPU vm_update_mode','AMDGPU vm_update_mode'),'cwsr_enable':('AMDGPU cwsr_enable','AMDGPU cwsr_enable')}
-    def kind_name(k):
-        return {'none':tr('Não configurado','Not configured'),'extracted':tr('Jogo extraído','Extracted game'),'zar':'ZAR','pkg':'PKG','multiple':tr('Vários itens','Multiple items'),'unknown':tr('Desconhecido','Unknown')}.get(k,k)
-    def check_path():
-        state['game']=inspect(path.get()); save(); render()
-    def pick(folder):
-        p=filedialog.askdirectory(parent=root) if folder else filedialog.askopenfilename(parent=root,filetypes=[('PKG / ZAR',('*.pkg','*.zar','*.PKG','*.ZAR')),('All files','*')])
-        if p: path.set(p); check_path()
-    def choose(p): path.set(p); check_path()
-    def worker(kind,fn):
-        def work():
-            try: jobs.put((kind,fn()))
-            except Exception as e: jobs.put(('error',str(e)))
-        threading.Thread(target=work,daemon=True).start()
-    def start_scan():
-        if state['busy']: return
-        state['busy']=True; state['error']=None; log(tr('Analisando sistema…','Scanning system…')); render(); worker('scan',scan)
-    def poll():
+            rc=subprocess.run(cmd,check=False).returncode
+        except OSError as e: print(str(e)); return False
+        if rc:
+            print(paint(tr('Falha ou cancelamento. Nenhuma atualização geral será tentada.','Failed or cancelled. No full upgrade will be attempted.'),31)); return False
+        if osname=='Bazzite':
+            print(tr('Verifique o deployment. Pode ser necessário reiniciar e executar novamente.','Check the deployment. A reboot and rerun may be required.'))
+        return bool(shutil.which('vulkaninfo' if key=='vulkan' else 'gamescope'))
+    def set_emulator():
+        found=local_exe()
+        print(tr('Executável atual: ','Current executable: ')+(found or tr('Não localizado','Not found')))
+        raw=input(tr('Caminho do executável local ou pasta (Enter mantém): ','Local executable or directory (Enter keeps): ')).strip()
+        if not raw: return bool(found)
+        exe=emulator_path(raw)
+        if not exe:
+            print(tr('Não foi encontrado um executável válido e único. Selecione o arquivo diretamente.','No unique valid executable found. Select the file directly.')); return False
+        s['emulator']=exe; return save()
+    def set_game():
+        print(tr('Caminho atual: ','Current path: ')+str(s.get('path','')))
+        raw=input(tr('Caminho dos arquivos locais (Enter mantém): ','Local files path (Enter keeps): ')).strip() or str(s.get('path',''))
+        result=inspect(raw)
+        if result['kind']=='multiple':
+            for i,item in enumerate(result['candidates'],1): print(str(i)+') '+item['path'])
+            value=input(tr('Número (Enter cancela): ','Number (Enter cancels): ')).strip()
+            if not value.isdigit() or not 1<=int(value)<=len(result['candidates']): return False
+            result=result['candidates'][int(value)-1]
+        if result['status']=='warn':
+            print(tr('Caminho não reconhecido: ','Unrecognized path: ')+result['value']); return False
+        s['path']=result['path']
+        print(tr('Formato reconhecido: ','Recognized format: ')+result['kind'])
+        print(tr('O formato não comprova compatibilidade ou integridade.','Format does not prove compatibility or integrity.'))
+        return save()
+    def set_gamescope():
+        print(tr('Gamescope é opcional.','Gamescope is optional.'))
+        enabled=confirm(tr('Ativar Gamescope?','Enable Gamescope?'))
+        if not enabled:
+            s['gamescope']=False; return save()
+        if not shutil.which('gamescope') and not install_component('gamescope',distro()): return False
+        res=input(tr('Resolução [1920x1080]: ','Resolution [1920x1080]: ')).strip() or '1920x1080'
+        hz=input(tr('Frequência [60]: ','Refresh [60]: ')).strip() or '60'
+        full=confirm(tr('Tela cheia?','Fullscreen?'))
+        try: gamescope_args(True,res,hz,full)
+        except ValueError as e: print(str(e)); return False
+        s.update(gamescope=True,resolution=res,refresh=hz,fullscreen=full)
+        return save()
+    def shortcut():
+        if not local_exe():
+            print(tr('Configure primeiro o executável local.','Configure the local executable first.')); return False
         try:
-            while True:
-                kind,data=jobs.get_nowait()
-                if kind=='scan':
-                    state['data']=data; state['busy']=False; sync_emulator(); log(json.dumps(data,ensure_ascii=False,indent=2)); render()
-                elif kind=='logs': log(data)
-                else: state['error']=data; state['busy']=False; log(data); render()
-        except queue.Empty: pass
-        root.after(100,poll)
-    def section(pt,en):
-        label(content,tr(pt,en),12,TEXT,BG,True).pack(fill='x',pady=(16,10))
-    def message(text):
-        outer,box=surface(content); outer.pack(fill='x',pady=5)
-        label(box,text,10,MUTED,PANEL,wraplength=max(360,canvas.winfo_width()-44),justify='left').pack(fill='x',padx=14,pady=14)
-    def row(name,status,value,action=None,action_label=None):
-        box=frame(content); box.pack(fill='x',pady=1)
-        box.columnconfigure(1,weight=1)
-        colors={'ok':GREEN,'warn':AMBER,'info':MUTED}
-        color=colors.get(status,MUTED)
-        label(box,{'ok':'✓','warn':'!','info':'·'}.get(status,'·'),12,color,BG,True).grid(row=0,column=0,padx=(4,12),pady=9)
-        words=frame(box); words.grid(row=0,column=1,sticky='nsew',pady=7)
-        label(words,name,10,TEXT,BG,True).pack(fill='x')
-        val=str(value).replace('\n',' | ')
-        label(words,val[:160]+('…' if len(val)>160 else ''),9,MUTED,BG,wraplength=max(160,canvas.winfo_width()-290),justify='left').pack(fill='x',pady=(3,0))
-        tag={'ok':tr('Pronto','Ready'),'warn':tr('Pendente','Pending'),'info':tr('Informativo','Info')}.get(status,'Info')
-        label(box,tag,9,color,BG).grid(row=0,column=2,sticky='e',padx=8)
-        if action:
-            button(box,action_label or tr('Configurar','Configure'),action,bg=PANEL).grid(row=0,column=3,sticky='e',padx=(4,0),pady=5)
-        else:
-            frame(box,width=82,height=1).grid(row=0,column=3)
-        frame(box,BORDER,height=1).grid(row=1,column=0,columnspan=4,sticky='ew')
-    def fix(key):
-        if key in ('emulator','game'): switch('files'); return
-        if key in ('vulkan','gamescope'):
-            if key=='gamescope': gs.set(True); save()
-            if state['data'] and (key=='gamescope' or not shutil.which('vulkaninfo')) and package_action(state['data']['os'],key):
-                resolve_pending(only=key); return
-        details={
-            'kernel':tr('CachyOS: confira o kernel BC250 compatível e o gerenciador de boot no projeto MastaG. Bazzite: use uma imagem compatível com a distribuição. A revisão não altera a entrada de boot automaticamente.','CachyOS: review the compatible BC250 kernel and boot manager with MastaG. Bazzite: use a compatible distribution image. No automatic boot changes.'),
-            'vram':tr('Verifique a configuração de memória no utilitário oficial da placa. Não será alterada automaticamente.','Review memory configuration in the official board utility. No automatic change.'),
-            'gtt':tr('Verifique a configuração GTT do sistema. Alterações de kernel não são automáticas.','Review system GTT configuration. Kernel changes are not automatic.'),
-            'gpu':tr('Verifique se a GPU AMD é reconhecida pelo sistema.','Check whether the AMD GPU is recognized by the system.'),
-            'helper':tr('O serviço não está ativo. Consulte o fornecedor do serviço e confira os logs.','Service is not active. Consult its provider and review logs.'),
-            'vulkan':tr('Verifique o driver Vulkan e os pacotes da distribuição.','Review Vulkan driver and distribution packages.'),
-            'gamescope':tr('Não há uma ação automática compatível disponível neste sistema.','No compatible automatic action is available on this system.'),
-            'os':tr('Use uma distribuição suportada.','Use a supported distribution.')}
-        messagebox.showinfo(tr('Orientação de correção','Correction guidance'),details.get(key,tr('Revise o diagnóstico. Nenhuma alteração automática disponível.','Review diagnostics. No automatic change available.')))
-    def show_rows(items):
-        for r in items:
-            key=r['key']; value=r['value']; status=r['status']
-            if key=='emulator':
-                exe=emulator_path(emu_path.get())
-                value=exe or tr('Selecione um executável válido','Select a valid executable'); status='ok' if exe else 'warn'
-            row(tr(*names.get(key,(key,key))),status,value,(lambda k=key:fix(k)) if status=='warn' else None,tr('Corrigir','Fix'))
-    def pick_emulator(folder=False):
-        p=filedialog.askdirectory(parent=root) if folder else filedialog.askopenfilename(parent=root)
-        if p: emu_path.set(p); save(); render()
-    def save_launch():
+            gamescope_args(bool(s.get('gamescope')),str(s.get('resolution','1920x1080')),str(s.get('refresh','60')),bool(s.get('fullscreen')))
+            if not save(): return False
+            print(tr('Atalho: ','Shortcut: ')+emulator_shortcut(CFG)); return True
+        except (OSError,ValueError) as e: print(str(e)); return False
+    def preparation():
+        d=check(); show(d)
+        if d['os']=='Unsupported':
+            print(tr('Distribuição não suportada. Nenhuma alteração feita.','Unsupported distribution. No changes made.')); return False
+        missing=next((r for r in d['rows'] if r['key']=='vulkan' and r['status']=='warn'),None)
+        if missing:
+            if not install_component('vulkan',d['os']): return False
+        d=check()
+        pending=[r for r in d['rows'] if r['key'] in ('os','kernel','gpu','vram','gtt','vulkan') and r['status']=='warn']
+        if pending:
+            print(paint(tr('Revisão manual necessária antes de continuar:','Manual review required before continuing:'),33))
+            for r in pending: print(' - '+name(r['key']))
+            print(tr('Kernel, boot e memória não são modificados automaticamente.','Kernel, boot and memory are not modified automatically.'))
+            return False
+        return True
+    def guided():
+        phases=[(tr('Preparação do sistema','System preparation'),preparation),(tr('Executável local','Local executable'),set_emulator),(tr('Arquivos locais','Local files'),set_game),(tr('Gamescope opcional','Optional Gamescope'),set_gamescope),(tr('Atalho','Shortcut'),shortcut)]
+        for i,(title,fn) in enumerate(phases,1):
+            print(paint('\n'+str(i)+'/'+str(len(phases))+'  '+title,96))
+            if not fn():
+                print(tr('Etapa não concluída. Preferências anteriores preservadas; retome pelo menu.','Step incomplete. Previous preferences preserved; resume from the menu.')); return
+        print(tr('Fluxo concluído. Compatibilidade do jogo não foi verificada.','Workflow complete. Game compatibility has not been verified.'))
+    def repairs():
+        d=check(); show(d)
+        if d['os']=='Unsupported': return
+        candidates=[r for r in d['rows'] if r['status']=='warn' and r['key'] in ('vulkan','gamescope')]
+        for i,r in enumerate(candidates,1):
+            print(paint('\n'+str(i)+'/'+str(len(candidates))+' '+name(r['key']),96))
+            if not install_component(r['key'],d['os']):
+                print(tr('Correção não confirmada. Revise antes de repetir.','Repair not confirmed. Review before retrying.'))
+                break
+        print('\n'+tr('Estado após a revisão:','Status after review:')); show(check())
+    while True:
+        heading(tr('Preparação de software e arquivos locais','Software and local file preparation'))
+        info=read('/etc/os-release')
+        ver=next((line.split('=',1)[1].strip('"') for line in info.splitlines() if line.startswith('PRETTY_NAME=')),distro())
+        print(tr('Sistema: ','System: ')+ver+' | '+platform.release())
+        print('\n'+paint(tr('CONFIGURAÇÃO','SETUP'),36))
+        actions={'1':(tr('Iniciar configuração guiada','Start guided setup'),guided),'2':(tr('Verificar requisitos','Check requirements'),lambda:show(check())),'3':(tr('Resolver dependências pendentes','Repair missing dependencies'),repairs),'4':(tr('Configurar executável local','Configure local executable'),set_emulator),'5':(tr('Selecionar arquivos locais','Select local files'),set_game),'6':(tr('Configurar Gamescope','Configure Gamescope'),set_gamescope),'7':(tr('Criar atalho do emulador','Create emulator shortcut'),shortcut)}
+        for k,(text,fn) in actions.items(): print(paint(' ['+k+'] ',36)+text)
+        print('\n'+paint(tr('FERRAMENTAS','TOOLS'),36))
+        print(' [D] '+tr('Diagnóstico detalhado','Detailed diagnostics'))
+        print(' [L] '+tr('Alterar idioma','Change language'))
+        print(' [Q] '+tr('Sair','Quit'))
+        choice=input('\n'+tr('Opção: ','Choice: ')).strip().lower()
+        if choice=='q': return
+        if choice=='l': s['lang']='en' if s['lang']=='pt' else 'pt'; save(); continue
         try:
-            if gs.get(): gamescope_args(True,resolution.get(),hz.get(),fullscreen.get())
-            save()
-            log(tr('Preferências salvas.','Preferences saved.'))
-            render()
-        except ValueError as e: messagebox.showerror('BC250',str(e))
-    def create_shortcut():
-        try:
-            if not emulator_path(emu_path.get()): raise ValueError(tr('Selecione um executável válido.','Select a valid executable.'))
-            if gs.get(): gamescope_args(True,resolution.get(),hz.get(),fullscreen.get())
-            save()
-            location=emulator_shortcut(cfg)
-            messagebox.showinfo('BC250',tr('Atalho criado: ','Shortcut created: ')+location)
-        except (OSError,ValueError) as e: messagebox.showerror('BC250',str(e))
-    def install_gamescope():
-        if shutil.which('gamescope'):
-            messagebox.showinfo('Gamescope',tr('Já instalado.','Already installed.')); return
-        fix('gamescope')
-
-    def resolve_pending(only=None):
-        if state['busy'] or not state['data']: return
-        plan=pending_plan(state['data'],state['game'],emulator_path(emu_path.get()),gs.get())
-        if only: plan=[item for item in plan if item[0]==only]
-        osname=state['data']['os']
-        win=tk.Toplevel(root); win.title(tr('Resolver pendências','Resolve pending checks'))
-        win.configure(bg=BG); win.geometry('720x610'); win.minsize(560,460); win.transient(root); win.grab_set()
-        outer=frame(win); outer.pack(fill='both',expand=True,padx=24,pady=22)
-        label(outer,tr('Resolver pendências','Resolve pending checks'),17,TEXT,BG,True).pack(fill='x')
-        label(outer,tr('Somente ações verificadas; sem atualização geral.','Verified actions only; no full system upgrade.'),10,MUTED).pack(fill='x',pady=(4,10))
-        count=label(outer,'0%',18,ACCENT,BG,True); count.pack(anchor='w')
-        style.configure('Beach.Horizontal.TProgressbar',troughcolor=PANEL,background=ACCENT,bordercolor=PANEL,lightcolor=ACCENT,darkcolor=ACCENT)
-        bar=tk.Canvas(outer,height=8,bg=BG,highlightthickness=0); bar.pack(fill='x',pady=(6,12))
-        processed=0
-        def paint_batch(event=None):
-            w=max(1,bar.winfo_width()); bar.delete('all'); rounded(bar,0,0,w,8,4,BORDER)
-            if processed: rounded(bar,0,0,w*processed/max(1,len(plan)),8,4,ACCENT)
-        bar.bind('<Configure>',paint_batch)
-        summary=label(outer,tr('Revise as ações antes de iniciar.','Review actions before starting.'),10,MUTED); summary.pack(fill='x')
-        listbox=tk.Listbox(outer,height=7,bg=PANEL,fg=TEXT,relief='flat',font=(FONT,10),selectbackground=BORDER,highlightthickness=0,bd=0,activestyle='none',selectforeground=TEXT)
-        listbox.pack(fill='both',expand=True,pady=8)
-        def name(k):
-            return tr(*names.get(k,('Diretório do jogo','Game directory') if k=='game' else ('Gamescope','Gamescope') if k=='gamescope' else (k,k)))
-        for k,pkg in plan:
-            listbox.insert('end',name(k)+'  —  '+(tr('Instalar ','Install ')+pkg if pkg else tr('Ação manual','Manual action')))
-        label(outer,tr('Terminal de operações · somente leitura','Operation terminal · read only'),10,MUTED,BG,True).pack(fill='x')
-        terminal=tk.Text(outer,height=7,bg='#09121e',fg=TEXT,relief='flat',font=('DejaVu Sans Mono',9),wrap='word',state='disabled',padx=12,pady=10,highlightthickness=0)
-        terminal.pack(fill='x',pady=(5,8))
-        actions=frame(outer); actions.pack(fill='x')
-        active=False; done=False; events=queue.Queue()
-        packages=list(dict.fromkeys(pkg for _,pkg in plan if pkg))
-        def append(line):
-            terminal.configure(state='normal'); terminal.insert('end',str(line)+'\n'); terminal.see('end'); terminal.configure(state='disabled')
-            log(line)
-        def close():
-            if active: return
-            win.destroy()
-        close_btn=button(actions,tr('Fechar','Close'),close); close_btn.pack(side='right')
-        def begin():
-            nonlocal active
-            if active or done: return
-            active=True; start_btn.configure(state='disabled'); close_btn.configure(state='disabled')
-            if packages:
-                summary.configure(text=tr('Autorize a instalação na janela segura do sistema.','Authorize installation in the secure system dialog.'))
-                append(tr('Aguardando autenticação do sistema. A senha não é capturada pelo aplicativo.','Waiting for system authentication. The app does not capture the password.'))
-            def work():
-                for i,(key,pkg) in enumerate(plan):
-                    events.put(('current',(i,key,pkg)))
-                    rc=1
-                    if pkg:
-                        try:
-                            cmd=package_action(osname,key)
-                            if not cmd: raise OSError('Package manager unavailable')
-                            proc=subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors='replace',bufsize=1)
-                            for line in proc.stdout: events.put(('log',line.rstrip()))
-                            rc=proc.wait()
-                        except OSError as exc:
-                            events.put(('log',str(exc)))
-                        events.put(('log',pkg+' — exit code: '+str(rc)))
-                    verified=bool(pkg and rc==0 and shutil.which('vulkaninfo' if key=='vulkan' else 'gamescope'))
-                    staged=bool(pkg and rc==0 and osname=='Bazzite' and not verified)
-                    events.put(('step',(i,key,pkg,verified,staged)))
-                try: events.put(('result',scan()))
-                except Exception as exc: events.put(('scan_error',str(exc)))
-            threading.Thread(target=work,daemon=True).start()
-        start_btn=button(actions,tr('Autorizar e iniciar','Authorize and start'),begin,True); start_btn.pack(side='left')
-        if not plan:
-            start_btn.configure(state='disabled'); summary.configure(text=tr('Nenhuma pendência detectada.','No pending checks detected.'))
-        elif not packages:
-            start_btn.configure(text=tr('Revisar pendências','Review pending checks'))
-        win.protocol('WM_DELETE_WINDOW',close)
-        def pump():
-            nonlocal active,done,processed
-            if not win.winfo_exists(): return
-            try:
-                while True:
-                    kind,value=events.get_nowait()
-                    if kind=='log': append(value)
-                    elif kind=='current':
-                        i,key,pkg=value
-                        summary.configure(text=(tr('Autorizando / instalando: ','Authorizing / installing: ')+pkg) if pkg else tr('Revisando: ','Reviewing: ')+name(key))
-                        listbox.delete(i); listbox.insert(i,name(key)+'  —  '+tr('Em andamento','In progress'))
-                    elif kind=='step':
-                        i,key,pkg,verified,staged=value
-                        status=tr('Dependência disponível','Dependency available') if verified else tr('Reinicialização pode ser necessária','Reboot may be required') if staged else tr('Ainda pendente','Still pending')
-                        listbox.delete(i); listbox.insert(i,name(key)+'  —  '+status)
-                        processed=i+1; paint_batch(); count.configure(text=str(round(100*(i+1)/max(1,len(plan))))+'%')
-                    elif kind in ('result','scan_error'):
-                        active=False; done=True; close_btn.configure(state='normal')
-                        if kind=='result':
-                            state['data']=value
-                            sync_emulator()
-                            remaining=pending_plan(value,state['game'],emulator_path(emu_path.get()),gs.get())
-                            summary.configure(text=tr('Verificação concluída. Pendências restantes: ','Review complete. Remaining checks: ')+str(len(remaining)))
-                            append(tr('Diagnóstico atualizado.','Diagnostics refreshed.')); render()
-                        else:
-                            summary.configure(text=tr('Falha ao verificar novamente.','Rescan failed.')); append(value)
-            except queue.Empty: pass
-            win.after(100,pump)
-        win.after(100,pump)
-
-    def render():
-        for w in content.winfo_children(): w.destroy()
-        p=state['page']; d=state['data']; rows=d['rows'] if d else []; g=state['game']
-        for key,num,pt,en in pages:
-            active=p==key
-            nav_buttons[key].configure(text=(num+'    ' if num else '    ')+tr(pt,en),bg=DARK if active else SIDE,fg=ACCENT if active else MUTED)
-        next_btn.pack_forget(); prev_btn.pack_forget(); footnote.pack_forget()
-        keys=[s[0] for s in steps]
-        if p in keys:
-            i=keys.index(p)
-            if i<len(keys)-1:
-                next_btn.configure(text=tr('Próxima etapa →','Next step →')); next_btn.pack(side='right')
-            if i>0:
-                prev_btn.configure(text=tr('← Anterior','← Previous')); prev_btn.pack(side='right',padx=6)
-        else: footnote.pack(side='right')
-        lang_btn.configure(text='Português' if lang.get()=='pt' else 'English')
-        page_titles={'setup':('Preparação do sistema','System setup'),'files':('Arquivos e execução','Files and launch'),'diag':('Diagnóstico','Diagnostics'),'settings':('Preferências','Preferences')}
-        title.configure(text='BC250 Beach Setup')
-        subtitle.configure(text=tr(*page_titles[p])+'  ·  '+(d['os'] if d else tr('Aguardando análise','Waiting for scan'))+'  ·  1.0 alpha')
-        refresh.configure(text=tr('Analisando…','Scanning…') if state['busy'] else tr('Analisar sistema','Scan system'),state='disabled' if state['busy'] else 'normal')
-        resolve_btn.configure(text=tr('Resolver pendências','Resolve pending checks'),state='disabled' if state['busy'] or not d else 'normal')
-        ok=sum(r['status']=='ok' for r in rows)
-        pending=len(pending_plan(d,g,emulator_path(emu_path.get()),gs.get())) if d else 0
-        status_text.configure(text=tr('Analisando hardware…','Scanning hardware…') if state['busy'] else tr('Pendências: ','Pending: ')+str(pending)+'  ·  '+tr('Verificações positivas: ','Positive checks: ')+str(ok))
-        progress.delete('all'); rounded(progress,0,0,150,8,4,BORDER)
-        if ok: rounded(progress,0,0,150*ok/max(1,len(rows)),8,4,ACCENT)
-        update_footer()
-        if state['error']: message(state['error'])
-        if p=='setup':
-            entries={r['key']:dict(r) for r in rows}
-            exe=emulator_path(emu_path.get())
-            entries['emulator']={'key':'emulator','status':'ok' if exe else 'warn','value':exe or tr('Selecione um executável local','Select a local executable')}
-            entries['game']={'key':'game','status':g['status'],'value':kind_name(g['kind'])}
-            gs_found=shutil.which('gamescope')
-            entries['gamescope']={'key':'gamescope','status':'ok' if gs_found else 'warn' if gs.get() else 'info','value':tr('Instalado','Installed') if gs_found else tr('Não instalado','Not installed')}
-            groups=[(('os','kernel','gpu','vram','gtt','vulkan'),tr('Sistema e compatibilidade','System and compatibility')),(('emulator','game','helper','gamescope'),tr('Arquivos e componentes','Files and components'))]
-            if not d:
-                message(tr('Analisando requisitos do sistema…','Scanning system requirements…'))
-            for group,heading in groups:
-                label(content,heading,12,TEXT,BG,True).pack(fill='x',pady=(14,8))
-                grid=frame(content); grid.pack(fill='x')
-                cards=[]
-                def arrange(event=None,grid=grid,cards=cards):
-                    width=grid.winfo_width()
-                    cols=3 if width>=780 else 2 if width>=480 else 1
-                    for i in range(3): grid.columnconfigure(i,weight=1 if i<cols else 0,uniform='requirements' if i<cols else '')
-                    for i,w in enumerate(cards):
-                        w.grid(row=i//cols,column=i%cols,sticky='nsew',padx=6,pady=6)
-                for key in group:
-                    if key not in entries: continue
-                    r=entries[key]; status=r['status']
-                    bg='#412a2c' if status=='warn' else PANEL
-                    color={'warn':'#ffb4ab','ok':GREEN,'info':MUTED}.get(status,MUTED)
-                    outer,tile=surface(grid,bg=bg,radius=20,min_height=136)
-                    cards.append(outer)
-                    tile_head=frame(tile,bg); tile_head.pack(fill='x',pady=(6,6))
-                    label(tile_head,{'warn':'!','ok':'✓','info':'·'}[status],11,color,bg,True).pack(side='right')
-                    name=tr(*names.get(key,('Arquivos do jogo','Game files') if key=='game' else ('Gamescope','Gamescope')))
-                    label(tile_head,name,10,TEXT,bg,True).pack(side='left')
-                    value=str(r['value']).replace('\n',' ')
-                    if key=='vulkan': value=tr('RADV disponível','RADV available') if status=='ok' else tr('Verificar Vulkan','Check Vulkan')
-                    if key=='emulator' and exe: value=P(exe).name
-                    if key=='kernel' and len(value)>32: value=value[:32]+'…'
-                    label(tile,value[:70]+('…' if len(value)>70 else ''),10,TEXT,bg,wraplength=220,justify='left').pack(fill='x',pady=(0,4))
-                    target={'vram':tr('Referência: 512 MiB','Reference: 512 MiB'),'gtt':tr('Referência: 14 GiB','Reference: 14 GiB'),'gamescope':tr('Opcional','Optional')}.get(key)
-                    label(tile,target or {'warn':tr('Pendente','Pending'),'ok':tr('Detectado','Detected'),'info':tr('Informativo','Info')}[status],9,color,bg).pack(fill='x',pady=(0,6))
-                    if status=='warn':
-                        automatic=key in ('game','emulator') or (d and key=='gamescope' and package_action(d['os'],key)) or (d and key=='vulkan' and not shutil.which('vulkaninfo') and package_action(d['os'],key))
-                        button(tile,tr('Corrigir','Fix') if automatic else tr('Revisar','Review'),lambda k=key:fix(k),bg='#5a383b').pack(anchor='w',pady=(0,4))
-                    else: frame(tile,bg,height=34).pack(fill='x',pady=(0,4))
-                arrange()
-                grid.bind('<Configure>',arrange)
-        elif p=='files':
-            section('Localização do emulador','Emulator location')
-            ep_shell,ep=surface(content); ep_shell.pack(fill='x',pady=5)
-            holder,entry=field(ep,emu_path); holder.pack(fill='x',padx=4,pady=12)
-            eb=frame(ep,PANEL); eb.pack(fill='x',padx=14,pady=(0,14))
-            button(eb,tr('Executável / AppImage','Executable / AppImage'),lambda:pick_emulator(),True).pack(side='left',padx=(0,6))
-            button(eb,tr('Escolher pasta','Browse folder'),lambda:pick_emulator(True)).pack(side='left',padx=6)
-            button(eb,tr('Salvar','Save'),lambda:(sync_emulator(),save(),render())).pack(side='left',padx=6)
-            exe=emulator_path(emu_path.get())
-            if not exe: row(tr('Executável do emulador','Emulator executable'),'warn',tr('Selecione um executável local válido','Select a valid local executable'),lambda:pick_emulator(),tr('Corrigir','Fix'))
-            else: label(content,tr('Executável encontrado e disponível.','Executable found and available.'),9,GREEN).pack(fill='x',pady=(3,8))
-            section('Gamescope · perfil de janela','Gamescope · window profile')
-            row('Gamescope','ok' if shutil.which('gamescope') else 'warn',shutil.which('gamescope') or tr('Não encontrado','Not found'),install_gamescope if not shutil.which('gamescope') else None,tr('Corrigir','Fix'))
-            gb_shell,gb=surface(content); gb_shell.pack(fill='x',pady=5)
-            for text,var in [(tr('Usar Gamescope','Use Gamescope'),gs),(tr('Tela cheia','Fullscreen'),fullscreen)]:
-                tk.Checkbutton(gb,text=text,variable=var,bg=PANEL,fg=TEXT,selectcolor=BG,activebackground=PANEL,activeforeground=TEXT).pack(anchor='w',padx=12,pady=4)
-            fields=frame(gb,PANEL); fields.pack(fill='x',padx=12,pady=8)
-            label(fields,tr('Resolução','Resolution'),10,bg=PANEL).pack(side='left',padx=(0,6))
-            ttk.Combobox(fields,style='Beach.TCombobox',textvariable=resolution,values=('1280x720','1600x900','1920x1080','2560x1440','3840x2160'),state='readonly',width=13).pack(side='left')
-            label(fields,'Hz',10,bg=PANEL).pack(side='left',padx=8)
-            ttk.Combobox(fields,style='Beach.TCombobox',textvariable=hz,values=('30','40','45','60','90','120','144'),state='readonly',width=6).pack(side='left')
-            button(gb,tr('Salvar perfil','Save profile'),save_launch,True).pack(anchor='w',padx=12,pady=8)
-            button(gb,tr('Criar atalho do emulador','Create emulator shortcut'),create_shortcut).pack(anchor='w',padx=12,pady=(0,12))
-            section('Localização do jogo','Game location')
-            file_shell,box=surface(content); file_shell.pack(fill='x',pady=5)
-            holder,ent=field(box,path); holder.pack(fill='x',padx=4,pady=12)
-            ent.bind('<Return>',lambda e:check_path())
-            buttons=frame(box,PANEL); buttons.pack(fill='x',padx=14,pady=(0,14))
-            button(buttons,tr('Escolher pasta','Browse folder'),lambda:pick(True),True).pack(side='left',padx=(0,6))
-            button(buttons,tr('Escolher arquivo','Browse file'),lambda:pick(False)).pack(side='left',padx=6)
-            button(buttons,tr('Verificar','Check'),check_path).pack(side='left',padx=6)
-            row(kind_name(g['kind']),g['status'],g.get('path','')+'  '+tr('Formato identificado; conteúdo não validado.','Format identified; contents not verified.') if g['kind'] in ('zar','pkg') else g.get('path','')+'  '+g['value'])
-            for item in g['candidates']: row(kind_name(item['kind']),item['status'],item['path'],lambda p=item['path']:choose(p))
-        elif p=='diag':
-            section('Informações avançadas','Advanced information')
-            show_rows([r for r in rows if r['key'] in ('sched_policy','vm_update_mode','cwsr_enable','ttm','zswap','swap')])
-            section('Registros do sistema','System logs')
-            message(tr('Leia o registro do kernel sem modificar o sistema. A saída fica no terminal recolhível.','Read the kernel log without changing the system. Output is in the collapsible operation log.'))
-            def load():
-                if not expanded: toggle()
-                worker('logs',lambda:run(['journalctl','-k','-b','--no-pager','-n','300'])[1])
-            button(content,tr('Carregar log do kernel','Load kernel log'),load,True).pack(anchor='w',pady=8)
-        else:
-            section('Idioma da interface','Interface language')
-            button(content,tr('Mudar para inglês','Switch to Portuguese'),change_lang,True).pack(anchor='w')
-            message(tr('Idioma e caminho ficam salvos localmente. Nenhuma atualização geral do sistema é iniciada pelo painel.','Language and path are stored locally. The dashboard does not start a full system upgrade.'))
-    sync_emulator(); root.after(100,poll); render(); start_scan(); root.mainloop()
+            if choice=='d': show(check(),advanced=True)
+            elif choice in actions: actions[choice][1]()
+            else: print(tr('Opção inválida.','Invalid option.'))
+        except (OSError,ValueError,RuntimeError) as e: print(paint(str(e),31))
+        pause()
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(); parser.add_argument('--scan',action='store_true'); parser.add_argument('--open-emulator',action='store_true'); a=parser.parse_args()
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--scan',action='store_true')
+    parser.add_argument('--open-emulator',action='store_true')
+    parser.add_argument('--version',action='version',version=VERSION)
+    a=parser.parse_args()
     if a.scan: print(json.dumps(scan(),indent=2))
     elif a.open_emulator: open_emulator()
-    else: desktop()
+    elif not sys.stdin.isatty(): parser.error('Open the setup in an interactive terminal.')
+    else:
+        try: terminal()
+        except (KeyboardInterrupt,EOFError): print('\nExit.')
