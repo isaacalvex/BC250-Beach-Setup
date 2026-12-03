@@ -71,27 +71,75 @@ if actual != "1545acda17123fa6c0999ec2c21c7d040391bf54":
     raise SystemExit("Downloaded source does not match the expected revision.")
 PY
 /usr/bin/python3 -m py_compile "$tmp/main.py"
-if command -v systemctl >/dev/null; then
-  systemctl --user disable --now bc250-beach-setup.service 2>/dev/null || true
+if [[ -f "$dest/main.py" || -f "$HOME/.local/bin/bc250-beach-setup" ]]; then
+  echo "Existing installation detected. Updating BC250 Beach Setup..."
+else
+  echo "Installing BC250 Beach Setup..."
 fi
-rm -f "$HOME/.config/systemd/user/bc250-beach-setup.service" "$dest/index.html"
-if command -v systemctl >/dev/null; then systemctl --user daemon-reload 2>/dev/null || true; fi
-install -m 644 "$tmp/main.py" "$dest/"
-cat > "$HOME/.local/bin/bc250-beach-setup" <<'EOF'
+
+# Stage the launcher and shortcut before replacing existing files.
+cat > "$tmp/launcher" <<'EOF'
 #!/usr/bin/env bash
 exec /usr/bin/python3 "$HOME/.local/share/bc250-beach-setup/main.py" "$@"
 EOF
-chmod +x "$HOME/.local/bin/bc250-beach-setup"
-desktop="$HOME/.local/share/applications/bc250-beach-setup.desktop"
-cat > "$desktop" <<EOF
+cat > "$tmp/shortcut.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=BC250 Beach Setup
+Comment=AMD BC-250 desktop diagnostics
 Exec="$HOME/.local/bin/bc250-beach-setup"
 Icon=utilities-system-monitor
 Terminal=false
 Categories=System;Utility;
 EOF
-if command -v xdg-user-dir >/dev/null; then d=$(xdg-user-dir DESKTOP); else d="$HOME/Desktop"; fi
-if [[ -n "$d" && "$d" != "$HOME" && -d "$d" ]]; then install -m 755 "$desktop" "$d/bc250-beach-setup.desktop"; fi
-echo "Installed. Open BC250 Beach Setup from your application menu."
+
+# Replace each file atomically, including existing shortcuts.
+replace_file() {
+  local source="$1" target="$2" mode="$3" staged
+  staged=$(mktemp "$(dirname "$target")/.bc250-update.XXXXXX")
+  if ! install -m "$mode" "$source" "$staged"; then
+    rm -f "$staged"
+    return 1
+  fi
+  if ! mv -fT -- "$staged" "$target"; then
+    rm -f "$staged"
+    return 1
+  fi
+}
+
+# Stop only the retired web service, never unrelated user services.
+if command -v systemctl >/dev/null; then
+  systemctl --user disable --now bc250-beach-setup.service 2>/dev/null || true
+fi
+rm -f "$HOME/.config/systemd/user/bc250-beach-setup.service" "$dest/index.html"
+if command -v systemctl >/dev/null; then systemctl --user daemon-reload 2>/dev/null || true; fi
+
+replace_file "$tmp/main.py" "$dest/main.py" 644
+replace_file "$tmp/launcher" "$HOME/.local/bin/bc250-beach-setup" 755
+desktop="$HOME/.local/share/applications/bc250-beach-setup.desktop"
+replace_file "$tmp/shortcut.desktop" "$desktop" 644
+
+# Update the configured desktop and any existing shortcuts from previous
+# installations in the standard English or Portuguese desktop directories.
+d=""
+if command -v xdg-user-dir >/dev/null; then d=$(xdg-user-dir DESKTOP || true); fi
+if [[ -z "$d" ]]; then d="$HOME/Desktop"; fi
+for folder in "$d" "$HOME/Desktop" "$HOME/Área de Trabalho"; do
+  [[ -n "$folder" && "$folder" != "$HOME" && -d "$folder" ]] || continue
+  shortcut="$folder/bc250-beach-setup.desktop"
+  if [[ "$folder" == "$d" || -e "$shortcut" || -L "$shortcut" ]]; then
+    replace_file "$tmp/shortcut.desktop" "$shortcut" 755
+  fi
+done
+
+if command -v update-desktop-database >/dev/null; then
+  update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
+fi
+if command -v kbuildsycoca6 >/dev/null; then
+  kbuildsycoca6 >/dev/null 2>&1 || true
+elif command -v kbuildsycoca5 >/dev/null; then
+  kbuildsycoca5 >/dev/null 2>&1 || true
+fi
+printf '%s\n' "$app_ref" > "$dest/installed-revision"
+echo "Installed/updated successfully. Existing preferences were preserved."
+echo "If BC250 Beach Setup is open, close and reopen it to load the updated version."
