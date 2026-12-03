@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import argparse, json, os, platform, shutil, subprocess, pathlib, re, tempfile, time, stat
+import argparse, json, os, platform, shutil, subprocess, pathlib, re, tempfile
 P=pathlib.Path
 ROOT=P(__file__).resolve().parent
 def read(path):
@@ -15,75 +15,6 @@ def distro():
     if 'bazzite' in s: return 'Bazzite'
     if 'cachyos' in s: return 'CachyOS'
     return 'Unsupported'
-def detect_hardware_tools():
-    home=P.home()
-    def find(names,paths):
-        return next((x for n in names if (x:=shutil.which(n))),None) or next((str(p) for p in paths if p.is_file()),'')
-    cli=find(('bc250-control-center-cli',),(home/'.local/bin/bc250-control-center-cli',P('/usr/local/bin/bc250-control-center-cli'),P('/usr/bin/bc250-control-center-cli')))
-    center=cli or find(('bc250-control-center',),(home/'.local/bin/bc250-control-center',P('/usr/bin/bc250-control-center')))
-    if not center and P('/usr/libexec/bc250-control-center').is_dir(): center='/usr/libexec/bc250-control-center'
-    toolkit=find(('bc250-toolkit','bc250-toolkit.sh'),[p/'bc250-toolkit.sh' for p in (home,home/'Downloads',home/'bc250-toolkit',home/'Downloads/bc250-toolkit',P('/usr/local/bin'),P('/opt/bc250-toolkit'))])
-    return {'control_center':center,'control_cli':cli,'redbeard':toolkit}
-
-def control_center_snapshot():
-    path=P('/run/bc250-control-center/cu-live-state.json')
-    try:
-        parent=path.parent.lstat()
-        if not stat.S_ISDIR(parent.st_mode) or parent.st_uid!=0 or parent.st_mode & 0o022: return None
-        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
-        with os.fdopen(fd,'rb') as stream:
-            meta=os.fstat(stream.fileno())
-            if not stat.S_ISREG(meta.st_mode) or meta.st_uid!=0 or meta.st_mode & 0o022 or meta.st_size>131072: return None
-            data=json.loads(stream.read(131073))
-        if not isinstance(data,dict) or data.get('schema')!=1 or data.get('producer')!='bc250-quick-access-helper' or data.get('helper_protocol')!=21: return None
-        boot=read('/proc/sys/kernel/random/boot_id')
-        if not boot or data.get('boot_id')!=boot: return None
-        timestamp=data.get('observed_at_unix_ms')
-        if type(timestamp) is not int or not 0<=time.time()-timestamp/1000<=300: return None
-        active=data.get('cu_active_cus'); masks=data.get('cu_masks')
-        if type(active) is not int or active not in range(24,41,2) or data.get('cu_total_cus')!=40: return None
-        if not isinstance(masks,list) or len(masks)!=4 or any(type(m) is not int or not 0<=m<=31 for m in masks): return None
-        if active!=sum(bin(m).count('1')*2 for m in masks): return None
-        raw=data.get('raw_dashboard','')
-        if not isinstance(raw,str): return None
-        raw=re.sub(r'\x1b\[[0-9;?]*[A-Za-z]','',raw)
-        if re.findall(r'CUs\s+active\s*&?\s*routed\s*:\s*(\d+)\s*/\s*40',raw,re.I)!=[str(active)]: return None
-        return {'cu':active,'age':round(time.time()-timestamp/1000)}
-    except (OSError,ValueError,TypeError):
-        return None
-
-def topology():
-    rc, out = run(['lscpu','-p=CPU,CORE,SOCKET,ONLINE'])
-    physical=set()
-    logical=0
-    if rc==0:
-        for line in out.splitlines():
-            if line.startswith('#'): continue
-            parts=line.split(',')
-            if len(parts)==4 and parts[3].upper() in ('Y','YES','1'):
-                logical+=1
-                if parts[1].isdigit() and parts[2].isdigit(): physical.add((parts[2],parts[1]))
-    tools=detect_hardware_tools()
-    cpu_source='Linux / lscpu'
-    if tools['control_cli']:
-        rc,raw=run([tools['control_cli'],'--json','telemetry'])
-        if rc==0:
-            try:
-                data=json.loads(raw)
-                if isinstance(data,dict) and type(data.get('physical_cores')) is int and data['physical_cores']==len(physical) and data.get('boot_id')==read('/proc/sys/kernel/random/boot_id'):
-                    cpu_source='Control Center + lscpu'
-            except (ValueError,TypeError): pass
-    snapshot=control_center_snapshot() if tools['control_center'] else None
-    rc, cl = run(['clinfo','--raw'])
-    vals=[]
-    if rc==0:
-        for line in cl.splitlines():
-            parts=line.split()
-            if 'CL_DEVICE_MAX_COMPUTE_UNITS' in parts and parts[-1].isdigit():
-                vals.append(int(parts[-1]))
-    cu=vals[0] if len(vals)==1 and re.search(r'AMD',cl,re.I) and re.search(r'cyan.skillfish|bc.?250',cl,re.I) else None
-    return {'cores':len(physical) or None,'threads':logical or None,'cu':snapshot['cu'] if snapshot else cu,'cu_source':'Control Center snapshot' if snapshot else 'OpenCL / driver' if cu is not None else 'Unavailable','cu_age':snapshot['age'] if snapshot else None,'cpu_source':cpu_source,'tools':tools}
-
 def scan():
     rows=[]
     def add(key,status,value): rows.append(dict(key=key,status=status,value=value))
@@ -111,13 +42,7 @@ def scan():
     add('helper','ok' if rc==0 else 'warn',v)
     exe=emulator_path('')
     add('emulator','ok' if exe else 'warn',exe or 'Not detected')
-    hw=topology()
-    add('cpu_cores','info',str(hw['cores'])+' / 8 · '+hw.get('cpu_source','Linux') if hw['cores'] is not None else 'Unknown')
-    add('cpu_threads','info',str(hw['threads'])+' / 16 · Linux / lscpu' if hw['threads'] is not None else 'Unknown')
-    add('gpu_cu','info',str(hw['cu'])+' / 40 · '+hw.get('cu_source','Unknown') if hw['cu'] is not None else 'Unknown')
-    for key in ('control_center','redbeard'):
-        add(key,'info',hw.get('tools',{}).get(key) or 'Not detected')
-    return {'os':osname,'rows':rows,'hardware':hw}
+    return {'os':osname,'rows':rows,'hardware':{}}
 def inspect(path):
     def result(status, kind, value, p=None, candidates=None):
         return {'status':status,'kind':kind,'value':value,'path':str(p) if p else '', 'candidates':candidates or []}
@@ -239,9 +164,9 @@ def desktop():
     root.title('BC250 Beach Setup')
     root.geometry('1200x820')
     root.minsize(900,650)
-    BG='#101218'; SIDE='#151821'; PANEL='#1b202b'; BORDER='#303747'
-    TEXT='#edf0f7'; MUTED='#a5afc2'; ACCENT='#66ddc7'; DARK='#263a3d'
-    GREEN='#70dfa9'; AMBER='#f1bf76'
+    BG='#141719'; SIDE='#1b1f21'; PANEL='#222729'; BORDER='#41494a'
+    TEXT='#e2e8e8'; MUTED='#b4bfc0'; ACCENT='#9ad8ce'; DARK='#2d4c49'
+    GREEN='#a1d7b2'; AMBER='#f4b8b5'
     FONT=tkfont.nametofont('TkDefaultFont').actual('family')
     root.configure(bg=BG)
     style=ttk.Style(root); style.theme_use('clam')
@@ -330,17 +255,17 @@ def desktop():
             if self.disabled: bg=BORDER
             elif self.pressed: bg=DARK if not self.primary else '#43bfa9'
             elif self.hover: bg='#7be9d7' if self.primary else '#303c4a'
-            rounded(self,1,1,w-1,h-1,10,bg,ACCENT if self.focused and not self.disabled else '')
+            rounded(self,1,1,w-1,h-1,20,bg,ACCENT if self.focused and not self.disabled else '')
             self.create_text(self.px+2 if self.anchor=='w' else w/2,h/2,text=self.caption,anchor='w' if self.anchor=='w' else 'center',fill=MUTED if self.disabled else self.fg,font=self.font)
     def button(parent,text,cmd,primary=False,bg=PANEL):
         return RoundButton(parent,text,cmd,primary,bg)
-    def surface(parent,bg=PANEL,radius=12):
+    def surface(parent,bg=PANEL,radius=20,min_height=0):
         shell=tk.Canvas(parent,bg=parent.cget('bg'),highlightthickness=0,bd=0,height=1)
         inner=frame(shell,bg)
         item=shell.create_window(radius,6,window=inner,anchor='nw',tags='body')
         def redraw(event=None):
             width=max(2*radius+1,shell.winfo_width())
-            height=max(1,inner.winfo_reqheight()+12)
+            height=max(min_height,inner.winfo_reqheight()+12)
             if int(shell.cget('height'))!=height: shell.configure(height=height)
             shell.itemconfigure(item,width=max(1,width-2*radius))
             shell.delete('shape')
@@ -354,43 +279,16 @@ def desktop():
         ent.pack(fill='x',ipady=7)
         return holder,ent
     shell=frame(root); shell.pack(fill='both',expand=True)
-    side=frame(shell,SIDE,width=220); side.pack_propagate(False)
-    brand=frame(side,SIDE); brand.pack(fill='x',padx=24,pady=(26,26))
-    label(brand,'BC250',21,ACCENT,SIDE,True).pack(anchor='w')
-    label(brand,'Beach Setup',11,TEXT,SIDE,True).pack(anchor='w')
-    label(brand,'0.8 ALPHA',8,MUTED,SIDE).pack(anchor='w',pady=(9,0))
-    nav=frame(side,SIDE); nav.pack(fill='x',padx=12)
-    setup_label=label(nav,size=9,color=MUTED,bg=SIDE,bold=True); setup_label.pack(anchor='w',padx=12,pady=(0,8))
-    main=frame(shell); main.pack(side='left',fill='both',expand=True,padx=28,pady=24)
+    main=frame(shell); main.pack(fill='both',expand=True,padx=28,pady=22)
     head=frame(main); head.pack(fill='x')
     headings=frame(head); headings.pack(side='left',fill='x',expand=True)
-    title=label(headings,size=19,bold=True); title.pack(anchor='w')
+    title=label(headings,size=18,bold=True); title.pack(anchor='w')
     subtitle=label(headings,size=9,color=MUTED); subtitle.pack(anchor='w',pady=(4,0))
-    toolbar=frame(main); toolbar.pack(fill='x',pady=(14,0))
-    top_nav=frame(main); top_nav.pack(fill='x',pady=(14,0))
+    top_nav=frame(main); top_nav.pack(fill='x',pady=(16,12))
+    toolbar=frame(main); toolbar.pack(fill='x',pady=(4,0))
     refresh=button(toolbar,'',lambda:start_scan()); refresh.pack(side='right')
     resolve_btn=button(toolbar,'',lambda:resolve_pending(),True); resolve_btn.pack(side='right',padx=(0,8))
-    cards=frame(main); cards.pack(fill='x',pady=(18,10))
-    card_titles=[]; card_values=[]; card_notes=[]; card_shells=[]
-    for i in range(4):
-        cards.columnconfigure(i,weight=1,uniform='cards')
-        shell_card,card=surface(cards,bg=BG,radius=16)
-        card_shells.append(shell_card)
-        shell_card.grid(row=0,column=i,sticky='nsew',padx=(0 if i==0 else 6,0 if i==3 else 6))
-        a=label(card,size=9,color=MUTED,bg=BG); a.pack(fill='x',padx=3,pady=(8,5)); card_titles.append(a)
-        b=label(card,'—',13,TEXT,BG,True); b.pack(fill='x',padx=3); card_values.append(b)
-        c=label(card,size=9,color=MUTED,bg=BG); c.pack(fill='x',padx=3,pady=(5,8)); card_notes.append(c)
-    card_columns=4
-    def reflow_cards(event):
-        nonlocal card_columns
-        cols=2 if event.width<680 else 4
-        if cols==card_columns: return
-        card_columns=cols
-        for i in range(4): cards.columnconfigure(i,weight=1 if i<cols else 0,uniform='cards' if i<cols else '')
-        for i,w in enumerate(card_shells):
-            w.grid(row=i//cols,column=i%cols,sticky='nsew',padx=(0 if i%cols==0 else 6,0 if i%cols==cols-1 else 6),pady=(0,6) if cols==2 else 0)
-    cards.bind('<Configure>',reflow_cards)
-    statusbar=frame(main); statusbar.pack(fill='x',pady=(0,14))
+    statusbar=frame(main); statusbar.pack(fill='x',pady=(10,12))
     status_text=label(statusbar,size=10,color=MUTED); status_text.pack(side='left',pady=6)
     progress=tk.Canvas(statusbar,width=150,height=8,bg=BG,highlightthickness=0); progress.pack(side='right',padx=12)
     body=frame(main); body.pack(fill='both',expand=True)
@@ -427,7 +325,7 @@ def desktop():
         footnote.configure(text=tr('Diagnóstico experimental • local','Experimental diagnostics • local'))
     state={'page':'setup','data':None,'game':inspect(path.get()),'busy':False,'error':None}
     jobs=queue.Queue()
-    steps=[('setup','','Requisitos','Requirements'),('files','','Arquivos','Files')]
+    steps=[('setup','','Preparação','Setup'),('files','','Arquivos e execução','Files and launch')]
     utilities=[('diag','','Diagnóstico','Diagnostics'),('settings','','Ajustes','Settings')]
     pages=steps+utilities
     nav_buttons={}
@@ -441,18 +339,13 @@ def desktop():
     for key,num,pt,en in steps:
         b=button(top_nav,'',lambda k=key:switch(k),bg=BG)
         b.configure(padx=14,pady=7); b.pack(side='left',padx=(0,6)); nav_buttons[key]=b
-    bottom=frame(side,SIDE); bottom.pack(side='bottom',fill='x',padx=14,pady=16)
-    frame(bottom,BORDER,height=1).pack(fill='x',pady=(0,10))
-    utility_label=label(bottom,size=9,color=MUTED,bg=SIDE,bold=True); utility_label.pack(anchor='w',padx=8,pady=(0,4))
-    for key,num,pt,en in utilities:
+    for key,num,pt,en in reversed(utilities):
         b=button(top_nav,'',lambda k=key:switch(k),bg=BG)
-        b.configure(padx=14,pady=7); b.pack(side='right',padx=(6,0)); nav_buttons[key]=b
-    frame(bottom,BORDER,height=1).pack(fill='x',pady=10)
-    label(bottom,'PT / EN',9,MUTED,SIDE,True).pack(anchor='w')
+        b.configure(padx=12,pady=7); b.pack(side='right',padx=(6,0)); nav_buttons[key]=b
     def change_lang():
         lang.set('en' if lang.get()=='pt' else 'pt'); save(); render()
     lang_btn=button(top_nav,'',change_lang,bg=PANEL); lang_btn.pack(side='right',padx=6)
-    names={'os':('Sistema operacional','Operating system'),'kernel':('Kernel Linux','Linux kernel'),'gpu':('Dispositivo gráfico','Graphics device'),'vram':('Memória VRAM','VRAM'),'gtt':('Memória GTT','GTT'),'vulkan':('Driver Vulkan','Vulkan driver'),'ttm':('Limite TTM','TTM limit'),'zswap':('Zswap','Zswap'),'swap':('Swap','Swap'),'helper':('Serviço auxiliar','Helper service'),'emulator':('KytyPS5-Native','KytyPS5-Native'),'cpu_cores':('Núcleos físicos','Physical cores'),'cpu_threads':('Processadores lógicos','Logical processors'),'gpu_cu':('Compute Units ativos','Active Compute Units'),'sched_policy':('AMDGPU sched_policy','AMDGPU sched_policy'),'vm_update_mode':('AMDGPU vm_update_mode','AMDGPU vm_update_mode'),'cwsr_enable':('AMDGPU cwsr_enable','AMDGPU cwsr_enable')}
+    names={'os':('Sistema operacional','Operating system'),'kernel':('Kernel Linux','Linux kernel'),'gpu':('Dispositivo gráfico','Graphics device'),'vram':('Memória VRAM','VRAM'),'gtt':('Memória GTT','GTT'),'vulkan':('Driver Vulkan','Vulkan driver'),'ttm':('Limite TTM','TTM limit'),'zswap':('Zswap','Zswap'),'swap':('Swap','Swap'),'helper':('Serviço auxiliar','Helper service'),'emulator':('KytyPS5-Native','KytyPS5-Native'),'sched_policy':('AMDGPU sched_policy','AMDGPU sched_policy'),'vm_update_mode':('AMDGPU vm_update_mode','AMDGPU vm_update_mode'),'cwsr_enable':('AMDGPU cwsr_enable','AMDGPU cwsr_enable')}
     def kind_name(k):
         return {'none':tr('Não configurado','Not configured'),'extracted':tr('Jogo extraído','Extracted game'),'zar':'ZAR','pkg':'PKG','multiple':tr('Vários itens','Multiple items'),'unknown':tr('Desconhecido','Unknown')}.get(k,k)
     def check_path():
@@ -650,12 +543,10 @@ def desktop():
 
     def render():
         for w in content.winfo_children(): w.destroy()
-        p=state['page']; d=state['data']; rows=d['rows'] if d else []; h=d.get('hardware',{}) if d else {}; g=state['game']
+        p=state['page']; d=state['data']; rows=d['rows'] if d else []; g=state['game']
         for key,num,pt,en in pages:
             active=p==key
             nav_buttons[key].configure(text=(num+'    ' if num else '    ')+tr(pt,en),bg=DARK if active else SIDE,fg=ACCENT if active else MUTED)
-        setup_label.configure(text=tr('ETAPAS DE SETUP','SETUP STEPS'))
-        utility_label.configure(text=tr('FERRAMENTAS','UTILITIES'))
         next_btn.pack_forget(); prev_btn.pack_forget(); footnote.pack_forget()
         keys=[s[0] for s in steps]
         if p in keys:
@@ -666,14 +557,11 @@ def desktop():
                 prev_btn.configure(text=tr('← Anterior','← Previous')); prev_btn.pack(side='right',padx=6)
         else: footnote.pack(side='right')
         lang_btn.configure(text='Português' if lang.get()=='pt' else 'English')
-        page_titles={'setup':('Visão geral','Overview'),'hardware':('Hardware','Hardware'),'emulator':('Emulador','Emulator'),'files':('Arquivos','Files'),'diag':('Diagnóstico','Diagnostics'),'settings':('Preferências','Preferences')}
-        title.configure(text='BC250 Beach Setup · '+tr(*page_titles[p]))
-        subtitle.configure(text=tr('Central de preparação e diagnóstico da AMD BC-250','AMD BC-250 readiness and diagnostic center'))
+        page_titles={'setup':('Preparação do sistema','System setup'),'files':('Arquivos e execução','Files and launch'),'diag':('Diagnóstico','Diagnostics'),'settings':('Preferências','Preferences')}
+        title.configure(text='BC250 Beach Setup')
+        subtitle.configure(text=tr(*page_titles[p])+'  ·  '+(d['os'] if d else tr('Aguardando análise','Waiting for scan'))+'  ·  1.0 alpha')
         refresh.configure(text=tr('Analisando…','Scanning…') if state['busy'] else tr('Analisar sistema','Scan system'),state='disabled' if state['busy'] else 'normal')
         resolve_btn.configure(text=tr('Resolver pendências','Resolve pending checks'),state='disabled' if state['busy'] or not d else 'normal')
-        values=[d['os'] if d else '—',next((r['value'] for r in rows if r['key']=='gpu'),'—'),str(h['cu'])+' / 40' if h.get('cu') is not None else '—',str(h.get('cores') or '?')+' / '+str(h.get('threads') or '?')]
-        for i,(pt,en,npt,nen) in enumerate([('SISTEMA','SYSTEM','Distribuição','Distribution'),('HARDWARE','HARDWARE','GPU detectada','Detected GPU'),('GPU / CUs','GPU / CUs','Contagem ativa','Active count'),('CPU / THREADS','CPU / THREADS','Físicos / lógicos','Physical / logical')]):
-            card_titles[i].configure(text=tr(pt,en)); card_values[i].configure(text=values[i]); card_notes[i].configure(text=tr(npt,nen))
         ok=sum(r['status']=='ok' for r in rows)
         pending=len(pending_plan(d,g,emulator_path(emu_path.get()),gs.get())) if d else 0
         status_text.configure(text=tr('Analisando hardware…','Scanning hardware…') if state['busy'] else tr('Pendências: ','Pending: ')+str(pending)+'  ·  '+tr('Verificações positivas: ','Positive checks: ')+str(ok))
@@ -682,48 +570,49 @@ def desktop():
         update_footer()
         if state['error']: message(state['error'])
         if p=='setup':
-            section('Requisitos de preparação','Setup requirements')
-            entries=[dict(r) for r in rows]
-            for r in entries:
-                if r['key']=='emulator':
-                    exe=emulator_path(emu_path.get()); r.update(status='ok' if exe else 'warn',value=exe or tr('Selecione o executável','Select executable'))
-            entries.append({'key':'game','status':g['status'],'value':kind_name(g['kind'])+' '+g.get('path','')})
+            entries={r['key']:dict(r) for r in rows}
+            exe=emulator_path(emu_path.get())
+            entries['emulator']={'key':'emulator','status':'ok' if exe else 'warn','value':exe or tr('Selecione um executável local','Select a local executable')}
+            entries['game']={'key':'game','status':g['status'],'value':kind_name(g['kind'])}
             gs_found=shutil.which('gamescope')
-            entries.append({'key':'gamescope','status':'ok' if gs_found else 'warn' if gs.get() else 'info','value':gs_found or tr('Não instalado (opcional)','Not installed (optional)')})
-            primary_keys=('os','kernel','gpu','vram','gtt','vulkan','helper','emulator','game','gamescope')
-            groups=[([r for r in entries if r['key'] in primary_keys],None),([r for r in entries if r['key'] not in primary_keys],tr('Hardware e informações adicionais','Hardware and additional information'))]
+            entries['gamescope']={'key':'gamescope','status':'ok' if gs_found else 'warn' if gs.get() else 'info','value':tr('Instalado','Installed') if gs_found else tr('Não instalado','Not installed')}
+            groups=[(('os','kernel','gpu','vram','gtt','vulkan'),tr('Sistema e compatibilidade','System and compatibility')),(('emulator','game','helper','gamescope'),tr('Arquivos e componentes','Files and components'))]
+            if not d:
+                message(tr('Analisando requisitos do sistema…','Scanning system requirements…'))
             for group,heading in groups:
-                if heading: label(content,heading,12,TEXT,BG,True).pack(fill='x',pady=(18,10))
-                group.sort(key=lambda r: {'warn':0,'ok':1,'info':2}.get(r['status'],2))
+                label(content,heading,12,TEXT,BG,True).pack(fill='x',pady=(14,8))
                 grid=frame(content); grid.pack(fill='x')
-                cols=3 if main.winfo_width()>980 else 2
-                for i in range(cols): grid.columnconfigure(i,weight=1,uniform='requirements')
-                for i,r in enumerate(group):
-                    key=r['key']; status=r['status']
-                    bg={'warn':'#342125','ok':'#1c2928','info':PANEL}.get(status,PANEL)
-                    color={'warn':'#ff969a','ok':GREEN,'info':MUTED}.get(status,MUTED)
-                    outer,tile=surface(grid,bg=bg,radius=14)
-                    outer.grid(row=i//cols,column=i%cols,sticky='nsew',padx=5,pady=5)
-                    name=tr(*names.get(key,('Diretório do jogo','Game directory') if key=='game' else ('Gamescope','Gamescope') if key=='gamescope' else ('Control Center','Control Center') if key=='control_center' else ('Red Beard Setup Tool','Red Beard Setup Tool') if key=='redbeard' else (key,key)))
-                    label(tile,name,10,TEXT,bg,True).pack(fill='x',pady=(7,4))
-                    label(tile,{'warn':tr('Pendente','Pending'),'ok':tr('Pronto','Ready'),'info':tr('Informativo','Info')}[status],9,color,bg).pack(fill='x')
+                cards=[]
+                def arrange(event=None,grid=grid,cards=cards):
+                    width=grid.winfo_width()
+                    cols=3 if width>=780 else 2 if width>=480 else 1
+                    for i in range(3): grid.columnconfigure(i,weight=1 if i<cols else 0,uniform='requirements' if i<cols else '')
+                    for i,w in enumerate(cards):
+                        w.grid(row=i//cols,column=i%cols,sticky='nsew',padx=6,pady=6)
+                for key in group:
+                    if key not in entries: continue
+                    r=entries[key]; status=r['status']
+                    bg='#412a2c' if status=='warn' else PANEL
+                    color={'warn':'#ffb4ab','ok':GREEN,'info':MUTED}.get(status,MUTED)
+                    outer,tile=surface(grid,bg=bg,radius=20,min_height=136)
+                    cards.append(outer)
+                    tile_head=frame(tile,bg); tile_head.pack(fill='x',pady=(6,6))
+                    label(tile_head,{'warn':'!','ok':'✓','info':'·'}[status],11,color,bg,True).pack(side='right')
+                    name=tr(*names.get(key,('Arquivos do jogo','Game files') if key=='game' else ('Gamescope','Gamescope')))
+                    label(tile_head,name,10,TEXT,bg,True).pack(side='left')
                     value=str(r['value']).replace('\n',' ')
-                    if key=='vulkan': value=tr('RADV detectado','RADV detected') if status=='ok' else tr('Verifique o driver ou ferramenta Vulkan','Check driver or Vulkan tool')
-                    label(tile,value[:110]+('…' if len(value)>110 else ''),9,MUTED,bg,wraplength=210,justify='left').pack(fill='x',pady=(6,8))
-                    target={'vram':tr('Referência: 512 MiB','Reference: 512 MiB'),'gtt':tr('Referência: 14 GiB','Reference: 14 GiB'),'cpu_cores':tr('Referência opcional: 8','Optional reference: 8'),'cpu_threads':tr('Referência opcional: 16','Optional reference: 16'),'gpu_cu':tr('Referência opcional: 40','Optional reference: 40')}.get(key)
-                    if target: label(tile,target,9,MUTED,bg).pack(fill='x',pady=(0,6))
+                    if key=='vulkan': value=tr('RADV disponível','RADV available') if status=='ok' else tr('Verificar Vulkan','Check Vulkan')
+                    if key=='emulator' and exe: value=P(exe).name
+                    if key=='kernel' and len(value)>32: value=value[:32]+'…'
+                    label(tile,value[:70]+('…' if len(value)>70 else ''),10,TEXT,bg,wraplength=220,justify='left').pack(fill='x',pady=(0,4))
+                    target={'vram':tr('Referência: 512 MiB','Reference: 512 MiB'),'gtt':tr('Referência: 14 GiB','Reference: 14 GiB'),'gamescope':tr('Opcional','Optional')}.get(key)
+                    label(tile,target or {'warn':tr('Pendente','Pending'),'ok':tr('Detectado','Detected'),'info':tr('Informativo','Info')}[status],9,color,bg).pack(fill='x',pady=(0,6))
                     if status=='warn':
-                        automatic=(key in ('game','emulator') or (key=='gamescope' and package_action(d['os'],key)) or (key=='vulkan' and not shutil.which('vulkaninfo') and package_action(d['os'],key)))
-                        button(tile,tr('Corrigir','Fix') if automatic else tr('Revisar correção','Review fix'),lambda k=key:fix(k),bg='#583036').pack(anchor='w',pady=(0,6))
-                    else: frame(tile,bg,height=34).pack(fill='x',pady=(0,6))
-        elif p=='hardware':
-            section('Topologia e memória','Topology and memory')
-            show_rows([r for r in rows if r['key'] in ('gpu','gpu_cu','cpu_cores','cpu_threads','vram','gtt','control_center','redbeard')])
-            message(tr('Contagens desconhecidas não comprovam bloqueio. Nenhum desbloqueio é executado automaticamente.','Unknown counts do not establish a lock. No hardware unlock is executed automatically.'))
-        elif p=='emulator':
-            section('Componentes detectados','Detected components')
-            show_rows([r for r in rows if r['key'] in ('emulator','helper')])
-            message(tr('Compatibilidade do jogo não confirmada.','Game compatibility is not established.'))
+                        automatic=key in ('game','emulator') or (d and key=='gamescope' and package_action(d['os'],key)) or (d and key=='vulkan' and not shutil.which('vulkaninfo') and package_action(d['os'],key))
+                        button(tile,tr('Corrigir','Fix') if automatic else tr('Revisar','Review'),lambda k=key:fix(k),bg='#5a383b').pack(anchor='w',pady=(0,4))
+                    else: frame(tile,bg,height=34).pack(fill='x',pady=(0,4))
+                arrange()
+                grid.bind('<Configure>',arrange)
         elif p=='files':
             section('Localização do emulador','Emulator location')
             ep_shell,ep=surface(content); ep_shell.pack(fill='x',pady=5)
@@ -758,6 +647,8 @@ def desktop():
             row(kind_name(g['kind']),g['status'],g.get('path','')+'  '+tr('Formato identificado; conteúdo não validado.','Format identified; contents not verified.') if g['kind'] in ('zar','pkg') else g.get('path','')+'  '+g['value'])
             for item in g['candidates']: row(kind_name(item['kind']),item['status'],item['path'],lambda p=item['path']:choose(p))
         elif p=='diag':
+            section('Informações avançadas','Advanced information')
+            show_rows([r for r in rows if r['key'] in ('sched_policy','vm_update_mode','cwsr_enable','ttm','zswap','swap')])
             section('Registros do sistema','System logs')
             message(tr('Leia o registro do kernel sem modificar o sistema. A saída fica no terminal recolhível.','Read the kernel log without changing the system. Output is in the collapsible operation log.'))
             def load():
