@@ -216,7 +216,7 @@ def pending_plan(data, game, emulator, gamescope_enabled, which=shutil.which):
     if 'gamescope' in keys and package_action(data.get('os'),'gamescope',which): packages['gamescope']='gamescope'
     return [(key,packages.get(key)) for key in keys]
 
-VERSION='1.6.0-alpha'
+VERSION='1.7.0-alpha'
 CFG=P(os.environ.get('XDG_CONFIG_HOME',str(P.home()/'.config')))/'bc250-beach-setup'/'settings.json'
 def load_settings():
     try:
@@ -269,15 +269,9 @@ def terminal(run_all=False):
         for row in d['rows']:
             if row['key']=='emulator': row.update(status='ok' if exe else 'warn',value=exe or 'Not detected')
         current=str(s.get('path',''))
-        g=inspect(current) if gta_candidate(current) or s.get('manual_game_confirmed')==current and current else file_result('warn','none','selection_required')
-        if g['status']=='warn':
-            found,incomplete=suggested_local_files()
-            if found:
-                g=file_result('info','multiple',tr(str(len(found))+' candidato(s) localizado(s); selecione na opção de arquivos',str(len(found))+' candidate(s) found; select in the files menu'))
-            elif incomplete:
-                g=file_result('warn','unknown',tr('Busca incompleta; confira permissões ou selecione a pasta','Incomplete search; check permissions or select folder'))
-            else:
-                g=file_result('warn','unknown',tr('Nenhum formato reconhecido em Downloads','No recognized format in Downloads'))
+        try: g=classify_local(P(current)) if current else None
+        except OSError: g=None
+        if not g: g=file_result('warn','none',tr('Selecione os arquivos na opção 5','Select files in option 5'))
         d['rows'].append({'key':'game','status':g['status'],'value':g.get('path') or g['value']})
         gs=shutil.which('gamescope')
         d['rows'].append({'key':'gamescope','status':'ok' if gs else 'warn' if s.get('gamescope') else 'info','value':gs or 'Not installed'})
@@ -318,68 +312,81 @@ def terminal(run_all=False):
         s['emulator']=exe; return save()
     def set_game():
         current=str(s.get('path',''))
-        def describe(item):
-            return tr(*{'extracted':('PASTA EXTRAÍDA','EXTRACTED FOLDER'),'extracted_candidate':('PASTA — NÃO VALIDADA','FOLDER — UNVERIFIED'),'pkg':('PKG','PKG'),'zar':('ZAR','ZAR')}.get(item['kind'],(item['kind'],item['kind'])))
-        def select(item,manual=False):
-            try: verified=classify_local(P(item['path']))
-            except OSError: verified=None
-            if not verified:
-                print(tr('O caminho não está mais disponível. Atualize a busca.','The path is no longer available. Refresh the search.')); return False
-            if not gta_candidate(verified['path']) and not manual:
-                print(tr('O caminho não corresponde ao filtro GTA VI.','Path does not match GTA VI filter.')); return False
-            if not gta_candidate(verified['path']) and s.get('manual_game_confirmed')!=verified['path']:
-                if not confirm(tr('Nome não relacionado a GTA VI. Confirmar seleção manual?','Name does not match GTA VI. Confirm manual selection?')): return False
+        roots=download_roots()
+        folder=roots[0] if roots else P.home()
+        try:
+            saved=classify_local(P(current)) if current else None
+        except OSError: saved=None
+        if saved:
+            try: folder=P(current).parent.resolve()
+            except OSError: pass
+        page=0
+        def select(p):
+            try: item=classify_local(p.resolve())
+            except (OSError,RuntimeError): item=None
+            if not item:
+                print(tr('Selecione um PKG, ZAR ou uma pasta com estrutura reconhecida.','Select a PKG, ZAR or folder with recognized structure.')); return False
+            print(tr('Selecionar: ','Select: ')+item['path']+' ['+item['kind']+']')
+            if not confirm(tr('Confirmar este caminho local?','Confirm this local path?')): return False
             previous=dict(s)
-            s.update(path=verified['path'],game_kind=verified['kind'],manual_game_confirmed=verified['path'] if not gta_candidate(verified['path']) else '')
+            s.update(path=item['path'],game_kind=item['kind'],manual_game_confirmed=item['path'])
             if not save():
                 s.clear(); s.update(previous); return False
-            print(paint(tr('Selecionado: ','Selected: ')+describe(verified),32))
-            print(verified['path'])
-            print(tr('Formato identificado, compatibilidade não comprovada.','Format identified, compatibility not established.'))
+            print(paint(tr('Localização salva.','Location saved.'),32))
+            print(tr('Formato identificado; compatibilidade não comprovada.','Format identified; compatibility not established.'))
             return True
-        roots=download_roots()
         while True:
-            print('\n'+tr('SELECIONAR ARQUIVOS LOCAIS','SELECT LOCAL FILES'))
-            print(tr('Atual: ','Current: ')+(current or tr('Nenhum','None')))
-            print(tr('Procurando em Downloads e subpastas…','Searching Downloads and subdirectories…'))
-            found,limited=suggested_local_files()
-            try: saved=classify_local(P(current)) if current and (gta_candidate(current) or s.get('manual_game_confirmed')==current) else None
-            except OSError: saved=None
-            if saved and not any(item['path']==saved['path'] for item in found):
-                found.insert(0,saved)
-            if limited:
-                print(tr('Busca parcial; use M para indicar outra pasta.','Partial search; use M to specify another folder.'))
-            if not found:
-                print(tr('Nenhum candidato reconhecido.','No recognized candidates.'))
-            for i,item in enumerate(found,1):
-                marker=' '+tr('(atual)','(current)') if item['path']==current else ''
-                print(paint(' ['+str(i)+'] ',36)+describe(item)+marker)
-                print('     '+item['path'])
-            if saved: print(' [0] '+tr('Manter seleção atual','Keep current selection'))
-            print(' [M] '+tr('Informar arquivo ou pasta manualmente','Enter a file or directory manually'))
-            print(' [R] '+tr('Atualizar busca','Refresh search'))
-            print(' [V] '+tr('Voltar sem alterar','Back without changes'))
-            choice=input(tr('Escolha o número ou opção: ','Choose a number or option: ')).strip().lower()
+            print('\n'+paint(tr('NAVEGAR POR PASTAS','BROWSE FOLDERS'),96))
+            print(tr('Pasta: ','Folder: ')+str(folder))
+            if current: print(tr('Seleção salva: ','Saved selection: ')+current)
+            try:
+                dirs=[]; files=[]
+                for p in folder.iterdir():
+                    if p.is_dir(): dirs.append(p)
+                    elif p.is_file() and p.suffix.lower() in ('.pkg','.zar'): files.append(p)
+                entries=sorted(dirs,key=lambda p:p.name.casefold())+sorted(files,key=lambda p:p.name.casefold())
+                here=classify_local(folder)
+            except (OSError,RuntimeError) as e:
+                print(tr('Não foi possível ler esta pasta: ','Cannot read this folder: ')+str(e))
+                folder=folder.parent if folder.parent!=folder else P.home()
+                page=0; continue
+            per=20; last=max(0,(len(entries)-1)//per); page=min(page,last)
+            shown=entries[page*per:(page+1)*per]
+            if not shown: print(tr('Nenhuma subpasta ou arquivo compatível visível.','No visible subfolders or compatible files.'))
+            for i,p in enumerate(shown,1):
+                tag='DIR' if p in dirs else p.suffix[1:].upper()
+                print(paint(' ['+str(i)+'] ',36)+'['+tag+'] '+p.name)
+            print(tr('Página ','Page ')+str(page+1)+'/'+str(last+1))
+            print(' [S] '+tr('Selecionar pasta atual','Select current folder')+(' ✓' if here else ''))
+            print(' [..] '+tr('Voltar uma pasta','Parent directory'))
+            print(' [D] Downloads   [H] '+tr('Pasta pessoal','Home'))
+            if page<last: print(' [N] '+tr('Próxima página','Next page'))
+            if page>0: print(' [P] '+tr('Página anterior','Previous page'))
+            if saved: print(' [0] '+tr('Manter seleção salva','Keep saved selection'))
+            print(' [M] '+tr('Digitar caminho','Enter path')+'   [V] '+tr('Voltar ao menu','Back to menu'))
+            choice=input(tr('Opção: ','Choice: ')).strip().lower()
             if choice=='v': return bool(saved)
-            if choice=='r': continue
-            if choice=='0' and saved: return select(saved,manual=s.get('manual_game_confirmed')==saved['path'])
-            if choice.isdigit() and 1<=int(choice)<=len(found):
-                item=found[int(choice)-1]
-                return select(item,manual=s.get('manual_game_confirmed')==item['path'])
+            if choice=='0' and saved: return True
+            if choice=='..': folder=folder.parent; page=0; continue
+            if choice=='d': folder=roots[0] if roots else P.home(); page=0; continue
+            if choice=='h': folder=P.home(); page=0; continue
+            if choice=='n' and page<last: page+=1; continue
+            if choice=='p' and page>0: page-=1; continue
+            if choice=='s':
+                if select(folder): return True
+                continue
             if choice=='m':
-                raw=input(tr('Caminho local: ','Local path: ')).strip()
+                raw=input(tr('Caminho: ','Path: ')).strip()
                 if not raw: continue
-                result=inspect(raw)
-                if result['kind']=='multiple':
-                    for i,item in enumerate(result['candidates'],1):
-                        print(' ['+str(i)+'] '+describe(item)+'  '+item['path'])
-                    n=input(tr('Número ou Enter para voltar: ','Number or Enter to go back: ')).strip()
-                    if not n.isdigit() or not 1<=int(n)<=len(result['candidates']): continue
-                    result=result['candidates'][int(n)-1]
-                if result['status']=='warn':
-                    print(tr('Caminho não reconhecido: ','Unrecognized path: ')+result['value']); continue
-                return select(result,manual=True)
-            print(tr('Opção inválida.','Invalid option.'))
+                p=P(raw).expanduser()
+            elif choice.isdigit() and 1<=int(choice)<=len(shown):
+                p=shown[int(choice)-1]
+            else:
+                print(tr('Opção inválida.','Invalid option.')); continue
+            try:
+                if p.is_dir(): folder=p.resolve(); page=0
+                elif select(p): return True
+            except (OSError,RuntimeError) as e: print(str(e))
     def set_gamescope(enabled=None):
         print(tr('Gamescope é opcional.','Gamescope is optional.'))
         if enabled is None: enabled=confirm(tr('Ativar Gamescope?','Enable Gamescope?'))
@@ -498,7 +505,7 @@ def terminal(run_all=False):
         ver=next((line.split('=',1)[1].strip('"') for line in info.splitlines() if line.startswith('PRETTY_NAME=')),distro())
         print(tr('Sistema: ','System: ')+ver+' | '+platform.release())
         print('\n'+paint(tr('CONFIGURAÇÃO','SETUP'),36))
-        actions={'1':(tr('Iniciar configuração guiada','Start guided setup'),guided),'2':(tr('Verificar requisitos','Check requirements'),lambda:show(check())),'3':(tr('Resolver dependências pendentes','Repair missing dependencies'),repairs),'4':(tr('Configurar executável local','Configure local executable'),set_emulator),'5':(tr('Selecionar ou trocar arquivos locais','Select or change local files'),set_game),'6':(tr('Configurar Gamescope','Configure Gamescope'),set_gamescope),'7':(tr('Criar atalho do emulador','Create emulator shortcut'),shortcut)}
+        actions={'1':(tr('Iniciar configuração guiada','Start guided setup'),guided),'2':(tr('Verificar requisitos','Check requirements'),lambda:show(check())),'3':(tr('Resolver dependências pendentes','Repair missing dependencies'),repairs),'4':(tr('Configurar executável local','Configure local executable'),set_emulator),'5':(tr('Navegar e selecionar arquivos locais','Browse and select local files'),set_game),'6':(tr('Configurar Gamescope','Configure Gamescope'),set_gamescope),'7':(tr('Criar atalho do emulador','Create emulator shortcut'),shortcut)}
         print(paint(' [A] ',96)+tr('Executar tudo — instalar dependências e configurar','Run all — install dependencies and configure'))
         for k,(text,fn) in actions.items(): print(paint(' ['+k+'] ',36)+text)
         print('\n'+paint(tr('FERRAMENTAS','TOOLS'),36))
