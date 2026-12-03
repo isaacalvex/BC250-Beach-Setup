@@ -55,12 +55,21 @@ if ! python_ok; then
 fi
 command -v curl >/dev/null || { echo "curl unavailable"; exit 1; }
 echo "Python and Tcl/Tk verified."
-base=https://raw.githubusercontent.com/isaacalvex/BC250-Beach-Setup/main
+app_ref=c6e9d40d291b26f4aec4cacbf1c87abdbb1d09f4
+base="https://raw.githubusercontent.com/isaacalvex/BC250-Beach-Setup/$app_ref"
+echo "Downloading application revision $app_ref"
 dest="$HOME/.local/share/bc250-beach-setup"
 mkdir -p "$dest" "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.config/systemd/user"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 for f in main.py; do curl --fail --silent --show-error --location "$base/app/$f" -o "$tmp/$f"; done
+/usr/bin/python3 - "$tmp/main.py" <<'PY'
+import hashlib, pathlib, sys
+data = pathlib.Path(sys.argv[1]).read_bytes()
+actual = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\x00" + data).hexdigest()
+if actual != "56d2205d4f35a4d82aed1e02fe20609d1cd112d6":
+    raise SystemExit("Downloaded source does not match the expected revision.")
+PY
 /usr/bin/python3 -m py_compile "$tmp/main.py"
 if command -v systemctl >/dev/null; then
   systemctl --user disable --now bc250-beach-setup.service 2>/dev/null || true
