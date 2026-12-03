@@ -1,39 +1,45 @@
 # 🌴 BC250 Beach Setup
 
-Painel de preparação e diagnóstico da AMD BC-250 para **CachyOS** e **Bazzite**. O objetivo é simplificar a configuração do ambiente de emulação PS5, reunindo verificações, orientações e ações compatíveis com cada distribuição.
+A local Linux readiness and diagnostic dashboard for AMD BC-250 on **CachyOS** and **Bazzite**.
 
-> **Projeto em desenvolvimento.** A imagem abaixo é uma prévia conceitual. O instalador e o aplicativo ainda não estão disponíveis.
+![Conceptual dashboard preview](assets/preview.svg)
 
-![Prévia conceitual da interface BC250 Beach Setup](assets/preview.svg)
+## Install (alpha)
 
-## Funcionalidades previstas
-
-- Detecção automática do CachyOS ou Bazzite.
-- Painel de diagnóstico: kernel, Mesa, Vulkan, VRAM, GTT, TTM, swap e serviços.
-- Indicadores de status e ações específicas para cada sistema.
-- Seleção de pasta de jogo ou arquivo ZAR autorizado.
-- Relatórios de erros e orientações de recuperação.
-
-## Instalação (CachyOS e Bazzite)
-
-**Comando previsto — ainda não executar:** será disponibilizado quando o instalador estiver implementado e testado.
+Review [install.sh](install.sh) before running. Requires Python 3, curl, systemd and a graphical user session. Run as your normal user, not root.
 
 ```bash
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/isaacalvex/BC250-Beach-Setup/main/install.sh)"
 ```
 
-O instalador deverá detectar a distribuição, instalar o aplicativo e seu serviço local de usuário e criar um atalho na área de trabalho e no menu de aplicativos. A instalação deverá solicitar confirmação antes de mudanças administrativas, sem misturar pacotes Arch e Bazzite.
+The installer creates a user-level systemd service, application menu entry and a desktop shortcut when a desktop directory exists. Open the application menu or visit http://127.0.0.1:8765/.
 
-## Compatibilidade
+## Features
 
-| Sistema | Integração prevista |
-| --- | --- |
-| CachyOS | pacman e componentes compatíveis do MastaG |
-| Bazzite | AppImage ou Decky, conforme disponibilidade |
+- Automatic distribution detection and distribution-specific documentation links.
+- English and Portuguese interface selection.
+- Local checks for kernel, AMD GPU, VRAM, GTT, Vulkan, TTM, zswap, swap, helper service and emulator.
+- Folder structure and ZAR file presence checks.
+- Local kernel log viewer.
 
-A compatibilidade com GTA VI não está confirmada. O projeto não distribui jogos, chaves ou arquivos protegidos.
+## Limitations
 
-## Referências
+This is an early alpha, not a verified game installer. No privileged system changes are performed automatically. Kernel and emulator installation, validated conversion of authorized PKG files to ZAR, full translations of diagnostic values, and game launch integration remain pending. A green indicator is not proof of game compatibility. GTA VI compatibility is not established. No game files or keys are distributed. Physical testing on both distributions is pending.
 
-- [MastaG — linux-cachyos-bc250](https://github.com/MastaG/linux-cachyos-bc250)
-- [MastaG — KytyPS5-Native](https://github.com/MastaG/KytyPS5-Native)
+## Uninstall
+
+Review and run [uninstall.sh](uninstall.sh) as your normal user.
+
+## Development tests
+
+```bash
+python3 -m unittest discover -s tests
+bash -n install.sh uninstall.sh
+```
+
+## Upstream references
+
+- [MastaG kernel](https://github.com/MastaG/linux-cachyos-bc250)
+- [MastaG emulator packages](https://github.com/MastaG/bc250-emulators)
+- [KytyPS5-Native](https://github.com/MastaG/KytyPS5-Native)
+- [Decky](https://decky.xyz/)
