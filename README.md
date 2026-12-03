@@ -5,7 +5,7 @@ A native Linux desktop readiness and diagnostic application for AMD BC-250 on **
 
 ![Redesigned desktop interface preview](assets/preview.svg)
 
-*Illustrative reconstruction of the current layout; hardware values are examples, not a live screenshot.*
+*Illustrative reconstruction of the earlier dashboard layout; hardware values are examples, not a live screenshot. The current guided navigation separates utilities from setup steps.*
 
 ## Install (alpha)
 
@@ -15,7 +15,7 @@ Review [install.sh](install.sh) before running. Requires curl to download the in
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/isaacalvex/BC250-Beach-Setup/main/install.sh)"
 ```
 
-The same command installs or updates the application. Existing application files, launcher and desktop/menu shortcuts are replaced after source integrity and syntax checks. The installer removes the legacy web service and refreshes desktop menu caches when supported. Saved language and path preferences are preserved. Close and reopen any running instance to load the update. No browser or local HTTP server is required.
+The same command installs or updates the application. Existing application files, launcher and desktop/menu shortcuts are replaced after source integrity and syntax checks. The installer removes the legacy web service and refreshes desktop menu caches when supported. Saved language, path and launch profile preferences are preserved; the separate emulator shortcut is not removed during app updates. Close and reopen any running instance to load the update. No browser or local HTTP server is required.
 
 ## Features
 
@@ -24,7 +24,10 @@ The same command installs or updates the application. Existing application files
 - Local checks for kernel, AMD GPU, VRAM, GTT, Vulkan, TTM, zswap, swap, helper service and emulator.
 - Game directory selection with extracted folder, ZAR and PKG recognition, including multiple-item selection.
 - Physical CPU core and logical thread counts; GPU CU count when unambiguously reported by the driver.
-- Native desktop sidebar, hardware summary cards, scrollable checklist and collapsible operation log.
+- Numbered setup steps with Previous/Next navigation; Diagnostics and Settings are separate utilities at the bottom.
+- Correction buttons for pending checks, with local actions or guidance where automatic repair is unavailable.
+- Separate local emulator and game paths, optional Gamescope resolution/refresh/fullscreen preferences, and a separate emulator desktop shortcut.
+- Hardware summary cards, scrollable checklist and collapsible operation log.
 - Native folder and file picker.
 
 ## Limitations
