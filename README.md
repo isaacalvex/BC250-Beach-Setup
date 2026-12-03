@@ -3,10 +3,6 @@
 A native Linux desktop readiness and diagnostic application for AMD BC-250 on **CachyOS** and **Bazzite**.
 
 
-![Redesigned desktop interface preview](assets/preview.svg)
-
-*Illustrative reconstruction of an earlier dashboard layout; not a live screenshot. The current dashboard uses rounded requirement tiles with color-coded states and guided navigation.*
-
 ## Install (alpha)
 
 Review [install.sh](install.sh) before running. Requires curl to download the installer and a graphical user session. Python 3 and Tcl/Tk are checked before app installation, including an actual import and Tcl initialization. On CachyOS, only missing or broken dependencies are installed or repaired using existing package databases (review the pacman prompt). No automatic system upgrade or repository refresh is performed. If dependency versions are incompatible, installation stops and reports the error. On Bazzite, missing RPM packages are layered with rpm-ostree and require rebooting and rerunning the installer; existing but broken dependencies are reported rather than silently overridden. Run as your normal user, not root.
@@ -23,18 +19,17 @@ The same command installs or updates the application. Existing application files
 - English and Portuguese interface selection.
 - Local checks for kernel, AMD GPU, VRAM, GTT, Vulkan, TTM, zswap, swap, helper service and emulator.
 - Game directory selection with extracted folder, ZAR and PKG recognition, including multiple-item selection.
-- Physical CPU core and logical thread counts; GPU CU count when unambiguously reported by the driver.
-- Numbered setup steps with Previous/Next navigation; Diagnostics and Settings are separate utilities at the bottom.
+- Two primary views: Setup and Files and launch; Diagnostics and Settings are separate utilities.
 - Correction buttons for pending checks, plus a batch resolution dialog with per-item progress, read-only output, and system-managed authentication.
 - Individual and batch repairs can install missing Vulkan tools and optional Gamescope through Pacman on CachyOS or rpm-ostree on Bazzite, after approval. Bazzite may require a reboot, and package availability must be confirmed by the package manager. A graphical Polkit agent is required. No passwords are captured. Kernel, boot, memory and hardware changes remain manual; no full system upgrade is forced.
 - Automatically populate and persist an unambiguously detected local emulator executable; preserve explicit paths.
 - Separate local emulator and game paths, optional Gamescope resolution/refresh/fullscreen preferences, and a separate emulator desktop shortcut.
-- Rounded requirements tiles with red pending states, green ready states, neutral informational checks, and individual correction or review actions.
+- Material-inspired responsive requirement cards in two groups: system and compatibility, files and components. Red pending surfaces, neutral ready surfaces with green status, rounded actions.
 - Native folder and file picker.
 
 ## Limitations
 
-This is an early alpha, not a verified game installer. No privileged system changes are performed automatically. Kernel and emulator installation, validated conversion of authorized PKG files to ZAR, full translations of diagnostic values, and game launch integration remain pending. A green indicator is not proof of game compatibility. GTA VI compatibility is not established. No game files or keys are distributed. Physical testing on both distributions is pending. Hardware unlock automation is not implemented; the 40-CU target is optional, and unavailable topology readings are not evidence of a locked device.
+This is an early alpha, not a verified game installer. No privileged system changes are performed automatically. Kernel and emulator installation, validated conversion of authorized PKG files to ZAR, full translations of diagnostic values, and game launch integration remain pending. A green indicator is not proof of game compatibility. GTA VI compatibility is not established. No game files or keys are distributed. Physical testing on both distributions is pending. Hardware topology and unlock controls are outside the application scope.
 
 ## Uninstall
 
