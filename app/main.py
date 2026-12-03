@@ -105,152 +105,204 @@ def desktop():
     import threading, queue
     root=tk.Tk()
     root.title('BC250 Beach Setup')
-    root.geometry('1080x780')
-    root.minsize(780,600)
-    bg='#0b1420'; panel='#152636'; fg='#e6eef5'; accent='#38d9cb'
-    root.configure(bg=bg)
-    s=ttk.Style(root); s.theme_use('clam')
-    s.configure('.',background=panel,foreground=fg)
-    s.configure('TButton',padding=7,background=panel,foreground=fg)
-    s.map('TButton',background=[('active','#234354')])
-    s.configure('TEntry',fieldbackground=bg,foreground=fg)
-    s.configure('Treeview',background=panel,fieldbackground=panel,foreground=fg,rowheight=29)
-    s.configure('Treeview.Heading',background='#234354',foreground=fg)
-    s.map('Treeview',background=[('selected','#34556a')])
-    s.configure('TNotebook',background=bg); s.configure('TNotebook.Tab',padding=(12,8))
-    s.map('TNotebook.Tab',background=[('selected','#234354')])
-    lang=tk.StringVar(value='pt')
-    config=P(os.environ.get('XDG_CONFIG_HOME',str(P.home()/'.config')))/'bc250-beach-setup'/'settings.json'
-    try: saved=json.loads(config.read_text())
+    root.geometry('1180x790')
+    root.minsize(850,600)
+    BG='#0b111c'; SIDE='#101a29'; PANEL='#142030'; BORDER='#253649'
+    TEXT='#e9f1fa'; MUTED='#91a5bb'; ACCENT='#42dbc5'; DARK='#102e31'
+    GREEN='#62dfa0'; AMBER='#f2bd64'
+    FONT='DejaVu Sans'
+    root.configure(bg=BG)
+    style=ttk.Style(root); style.theme_use('clam')
+    style.configure('Beach.Vertical.TScrollbar',background=BORDER,troughcolor=BG,arrowcolor=MUTED,bordercolor=BG,lightcolor=BORDER,darkcolor=BORDER)
+    cfg=P(os.environ.get('XDG_CONFIG_HOME',str(P.home()/'.config')))/'bc250-beach-setup'/'settings.json'
+    try: saved=json.loads(cfg.read_text())
     except (OSError,ValueError): saved={}
     if not isinstance(saved,dict): saved={}
-    if saved.get('lang') in ('pt','en'): lang.set(saved['lang'])
+    lang=tk.StringVar(value=saved.get('lang') if saved.get('lang') in ('pt','en') else 'pt')
     path=tk.StringVar(value=str(saved.get('path','')))
     def tr(pt,en): return pt if lang.get()=='pt' else en
     def save():
         try:
-            config.parent.mkdir(parents=True,exist_ok=True)
-            config.write_text(json.dumps({'lang':lang.get(),'path':path.get()}))
+            cfg.parent.mkdir(parents=True,exist_ok=True)
+            cfg.write_text(json.dumps({'lang':lang.get(),'path':path.get()}))
         except OSError: pass
-    header=ttk.Frame(root,padding=12); header.pack(fill='x')
-    ttk.Label(header,text='BC250 BEACH SETUP',font=('TkDefaultFont',20,'bold'),foreground=accent).pack(side='left')
-    chooser=ttk.Combobox(header,textvariable=lang,values=('pt','en'),state='readonly',width=6); chooser.pack(side='right')
-    cards=ttk.Frame(root,padding=10); cards.pack(fill='x')
-    card_vars=[tk.StringVar(value='—') for _ in range(4)]
-    card_titles=[]
-    for i,v in enumerate(card_vars):
-        frame=ttk.Frame(cards,padding=8); frame.grid(row=0,column=i,sticky='nsew',padx=4); cards.columnconfigure(i,weight=1)
-        title=ttk.Label(frame); title.pack(anchor='w'); card_titles.append(title)
-        ttk.Label(frame,textvariable=v,font=('TkDefaultFont',15,'bold'),foreground=accent).pack(anchor='w')
-    tabs=ttk.Notebook(root); tabs.pack(fill='both',expand=True,padx=12,pady=8)
-    pages=[ttk.Frame(tabs,padding=10) for _ in range(6)]
-    for p in pages: tabs.add(p,text='')
-    setup,hardware,emu,files,diag,settings=pages
-    toolbar=ttk.Frame(setup); toolbar.pack(fill='x')
-    summary=tk.StringVar(value='—'); ttk.Label(toolbar,textvariable=summary).pack(side='left')
-    refresh=ttk.Button(toolbar); refresh.pack(side='right')
-    def tree(parent):
-        holder=ttk.Frame(parent); holder.pack(fill='both',expand=True,pady=6)
-        w=ttk.Treeview(holder,columns=('item','status','value'),show='headings')
-        bar=ttk.Scrollbar(holder,orient='vertical',command=w.yview); w.configure(yscrollcommand=bar.set)
-        bar.pack(side='right',fill='y'); w.pack(side='left',fill='both',expand=True)
-        for col,width in [('item',210),('status',100),('value',540)]: w.column(col,width=width,anchor='w')
-        for key,color in [('ok','#4ade80'),('warn','#fbbf24'),('info','#a7b7c7')]: w.tag_configure(key,foreground=color)
-        return w
-    checks=tree(setup); hw_tree=tree(hardware); emu_tree=tree(emu)
-    game_button=ttk.Button(setup,command=lambda:tabs.select(files)); game_button.pack(anchor='w')
-    hw_note=ttk.Label(hardware,wraplength=720); hw_note.pack(anchor='w')
-    emu_note=ttk.Label(emu,wraplength=720); emu_note.pack(anchor='w')
-    ttk.Entry(files,textvariable=path).pack(fill='x',pady=8)
-    buttons=ttk.Frame(files); buttons.pack(fill='x')
-    result=tk.StringVar(value='—'); ttk.Label(files,textvariable=result,wraplength=740).pack(anchor='w',pady=8)
-    candidates=tk.Listbox(files,bg=bg,fg=fg,height=7); candidates.pack(fill='x')
-    matches=[]
-    state={'data':None,'game':None}
-    def inspect_game():
-        r=inspect(path.get()); state['game']=r; save()
-        labels={'extracted':tr('Jogo extraído','Extracted game'),'zar':'ZAR','pkg':'PKG','multiple':tr('Vários itens','Multiple items'),'none':tr('Não configurado','Not configured'),'unknown':tr('Desconhecido','Unknown')}
-        result.set(labels.get(r['kind'],r['kind'])+' — '+r.get('path','')+' | '+r['value'])
-        matches[:]=r['candidates']; candidates.delete(0,'end')
-        for item in matches: candidates.insert('end',item['kind'].upper()+' — '+item['path'])
-        render()
-    def pick(folder):
-        p=filedialog.askdirectory() if folder else filedialog.askopenfilename(filetypes=[('PKG / ZAR',('*.pkg','*.zar','*.PKG','*.ZAR')),('All files','*')])
-        if p: path.set(p); inspect_game()
-    def use_candidate():
-        selected=candidates.curselection()
-        if selected: path.set(matches[selected[0]]['path']); inspect_game()
-    folder_btn=ttk.Button(buttons,command=lambda:pick(True)); folder_btn.pack(side='left')
-    file_btn=ttk.Button(buttons,command=lambda:pick(False)); file_btn.pack(side='left')
-    check_btn=ttk.Button(buttons,command=inspect_game); check_btn.pack(side='left')
-    choose_btn=ttk.Button(files,command=use_candidate); choose_btn.pack(anchor='w')
-    candidates.bind('<Double-1>',lambda e:use_candidate())
-    diag_note=ttk.Label(diag,wraplength=740); diag_note.pack(anchor='w')
-    log_btn=ttk.Button(diag); log_btn.pack(anchor='w',pady=8)
-    settings_note=ttk.Label(settings,wraplength=740); settings_note.pack(anchor='w')
-    log_frame=ttk.Frame(root,padding=6)
-    log_text=tk.Text(log_frame,height=9,bg=bg,fg=fg,wrap='word'); log_text.pack(fill='both',expand=True)
-    log_text.configure(state='disabled')
+    def frame(parent,bg=BG,**kw): return tk.Frame(parent,bg=bg,**kw)
+    def label(parent,text='',size=11,color=TEXT,bg=BG,bold=False,**kw):
+        return tk.Label(parent,text=text,font=(FONT,size,'bold' if bold else 'normal'),fg=color,bg=bg,anchor='w',**kw)
+    def button(parent,text,cmd,primary=False,bg=PANEL):
+        return tk.Button(parent,text=text,command=cmd,bg=ACCENT if primary else bg,fg='#092326' if primary else TEXT,activebackground='#77efdb' if primary else BORDER,activeforeground='#092326' if primary else TEXT,relief='flat',bd=0,highlightthickness=0,padx=13,pady=9,font=(FONT,10,'bold'),cursor='hand2')
+    shell=frame(root); shell.pack(fill='both',expand=True)
+    side=frame(shell,SIDE,width=205); side.pack(side='left',fill='y'); side.pack_propagate(False)
+    brand=frame(side,SIDE); brand.pack(fill='x',padx=20,pady=(26,30))
+    label(brand,'BC250',24,ACCENT,SIDE,True).pack(anchor='w')
+    label(brand,'BEACH SETUP',12,TEXT,SIDE,True).pack(anchor='w')
+    label(brand,'DESKTOP  /  ALPHA',8,MUTED,SIDE).pack(anchor='w',pady=(9,0))
+    nav=frame(side,SIDE); nav.pack(fill='x',padx=12)
+    main=frame(shell); main.pack(side='left',fill='both',expand=True,padx=24,pady=20)
+    head=frame(main); head.pack(fill='x')
+    headings=frame(head); headings.pack(side='left',fill='x',expand=True)
+    title=label(headings,size=23,bold=True); title.pack(anchor='w')
+    subtitle=label(headings,size=10,color=MUTED); subtitle.pack(anchor='w',pady=(4,0))
+    refresh=button(head,'',lambda:start_scan(),True); refresh.pack(side='right',anchor='n')
+    cards=frame(main); cards.pack(fill='x',pady=(22,16))
+    card_titles=[]; card_values=[]; card_notes=[]
+    for i in range(4):
+        cards.columnconfigure(i,weight=1,uniform='cards')
+        card=frame(cards,PANEL,highlightbackground=BORDER,highlightthickness=1)
+        card.grid(row=0,column=i,sticky='nsew',padx=(0 if i==0 else 5,0 if i==3 else 5))
+        a=label(card,size=9,color=MUTED,bg=PANEL,bold=True); a.pack(fill='x',padx=13,pady=(12,4)); card_titles.append(a)
+        b=label(card,'—',17,ACCENT,PANEL,True); b.pack(fill='x',padx=13); card_values.append(b)
+        c=label(card,size=9,color=MUTED,bg=PANEL); c.pack(fill='x',padx=13,pady=(5,12)); card_notes.append(c)
+    statusbar=frame(main,PANEL); statusbar.pack(fill='x',pady=(0,12))
+    status_text=label(statusbar,size=10,bg=PANEL,bold=True); status_text.pack(side='left',padx=12,pady=10)
+    progress=tk.Canvas(statusbar,width=150,height=8,bg=PANEL,highlightthickness=0); progress.pack(side='right',padx=12)
+    body=frame(main); body.pack(fill='both',expand=True)
+    canvas=tk.Canvas(body,bg=BG,highlightthickness=0)
+    scroll=ttk.Scrollbar(body,orient='vertical',command=canvas.yview,style='Beach.Vertical.TScrollbar')
+    canvas.configure(yscrollcommand=scroll.set); scroll.pack(side='right',fill='y'); canvas.pack(side='left',fill='both',expand=True)
+    content=frame(canvas); window=canvas.create_window((0,0),window=content,anchor='nw')
+    content.bind('<Configure>',lambda e:canvas.configure(scrollregion=canvas.bbox('all')))
+    canvas.bind('<Configure>',lambda e:canvas.itemconfigure(window,width=e.width))
+    def wheel(e):
+        if e.num==4: canvas.yview_scroll(-3,'units')
+        elif e.num==5: canvas.yview_scroll(3,'units')
+        elif e.delta: canvas.yview_scroll(-int(e.delta/120),'units')
+    canvas.bind_all('<Button-4>',wheel); canvas.bind_all('<Button-5>',wheel); canvas.bind_all('<MouseWheel>',wheel)
+    footer=frame(main); footer.pack(fill='x',pady=(10,0))
+    logs=frame(main,PANEL)
+    log_text=tk.Text(logs,height=8,bg='#09121e',fg=TEXT,insertbackground=TEXT,relief='flat',font=('DejaVu Sans Mono',10),wrap='word',padx=10,pady=8)
+    log_text.pack(fill='both',expand=True,padx=1,pady=1); log_text.configure(state='disabled')
     expanded=False
+    def log(s):
+        log_text.configure(state='normal'); log_text.insert('end',str(s)+'\n'); log_text.see('end'); log_text.configure(state='disabled')
     def toggle():
         nonlocal expanded
         expanded=not expanded
-        if expanded: log_frame.pack(fill='x',padx=12,pady=4)
-        else: log_frame.pack_forget()
-        toggle_btn.configure(text=('▾ ' if expanded else '▸ ')+tr('Terminal de operações','Operation log'))
-    toggle_btn=ttk.Button(root,command=toggle); toggle_btn.pack(fill='x',padx=12,pady=4)
-    def log(value):
-        log_text.configure(state='normal'); log_text.insert('end',value+'\n'); log_text.see('end'); log_text.configure(state='disabled')
+        if expanded: logs.pack(fill='x',before=footer,pady=(8,0))
+        else: logs.pack_forget()
+        update_footer()
+    toggle_btn=button(footer,'',toggle); toggle_btn.pack(side='left')
+    footnote=label(footer,size=9,color=MUTED); footnote.pack(side='right')
+    def update_footer():
+        toggle_btn.configure(text=('▾  ' if expanded else '▸  ')+tr('Terminal de operações','Operation log'))
+        footnote.configure(text=tr('Diagnóstico experimental • local','Experimental diagnostics • local'))
+    state={'page':'setup','data':None,'game':inspect(path.get()),'busy':False,'error':None}
     jobs=queue.Queue()
+    pages=[('setup','01','Preparação','Overview'),('hardware','02','Hardware','Hardware'),('emulator','03','Emulador','Emulator'),('files','04','Arquivos','Files'),('diag','05','Diagnóstico','Diagnostics'),('settings','06','Ajustes','Settings')]
+    nav_buttons={}
+    def switch(page):
+        state['page']=page; render(); canvas.yview_moveto(0)
+    for key,num,pt,en in pages:
+        b=button(nav,'',lambda k=key:switch(k),bg=SIDE)
+        b.configure(anchor='w',padx=12,pady=13); b.pack(fill='x',pady=3); nav_buttons[key]=b
+    bottom=frame(side,SIDE); bottom.pack(side='bottom',fill='x',padx=20,pady=20)
+    label(bottom,'PT / EN',9,MUTED,SIDE,True).pack(anchor='w')
+    def change_lang():
+        lang.set('en' if lang.get()=='pt' else 'pt'); save(); render()
+    lang_btn=button(bottom,'',change_lang,bg=BORDER); lang_btn.pack(fill='x',pady=(7,0))
+    names={'os':('Sistema operacional','Operating system'),'kernel':('Kernel Linux','Linux kernel'),'gpu':('Dispositivo gráfico','Graphics device'),'vram':('Memória VRAM','VRAM'),'gtt':('Memória GTT','GTT'),'vulkan':('Driver Vulkan','Vulkan driver'),'ttm':('Limite TTM','TTM limit'),'zswap':('Zswap','Zswap'),'swap':('Swap','Swap'),'helper':('Serviço auxiliar','Helper service'),'emulator':('KytyPS5-Native','KytyPS5-Native'),'cpu_cores':('Núcleos físicos','Physical cores'),'cpu_threads':('Processadores lógicos','Logical processors'),'gpu_cu':('Compute Units ativos','Active Compute Units'),'sched_policy':('AMDGPU sched_policy','AMDGPU sched_policy'),'vm_update_mode':('AMDGPU vm_update_mode','AMDGPU vm_update_mode'),'cwsr_enable':('AMDGPU cwsr_enable','AMDGPU cwsr_enable')}
+    def kind_name(k):
+        return {'none':tr('Não configurado','Not configured'),'extracted':tr('Jogo extraído','Extracted game'),'zar':'ZAR','pkg':'PKG','multiple':tr('Vários itens','Multiple items'),'unknown':tr('Desconhecido','Unknown')}.get(k,k)
+    def check_path():
+        state['game']=inspect(path.get()); save(); render()
+    def pick(folder):
+        p=filedialog.askdirectory(parent=root) if folder else filedialog.askopenfilename(parent=root,filetypes=[('PKG / ZAR',('*.pkg','*.zar','*.PKG','*.ZAR')),('All files','*')])
+        if p: path.set(p); check_path()
+    def choose(p): path.set(p); check_path()
     def worker(kind,fn):
         def work():
             try: jobs.put((kind,fn()))
             except Exception as e: jobs.put(('error',str(e)))
         threading.Thread(target=work,daemon=True).start()
     def start_scan():
-        refresh.configure(state='disabled'); log(tr('Analisando sistema…','Scanning system…')); worker('scan',scan)
+        if state['busy']: return
+        state['busy']=True; state['error']=None; log(tr('Analisando sistema…','Scanning system…')); render(); worker('scan',scan)
     def poll():
         try:
             while True:
                 kind,data=jobs.get_nowait()
-                if kind=='scan': state['data']=data; refresh.configure(state='normal'); log(json.dumps(data,ensure_ascii=False,indent=2)); render()
-                elif kind=='logs': log(data); 
-                else: log(data); refresh.configure(state='normal')
+                if kind=='scan':
+                    state['data']=data; state['busy']=False; log(json.dumps(data,ensure_ascii=False,indent=2)); render()
+                elif kind=='logs': log(data)
+                else: state['error']=data; state['busy']=False; log(data); render()
         except queue.Empty: pass
         root.after(100,poll)
+    def section(pt,en):
+        label(content,tr(pt,en),13,TEXT,BG,True).pack(fill='x',pady=(10,8))
+    def message(text):
+        box=frame(content,PANEL,highlightbackground=BORDER,highlightthickness=1); box.pack(fill='x',pady=4)
+        label(box,text,10,MUTED,PANEL,wraplength=max(360,canvas.winfo_width()-44),justify='left').pack(fill='x',padx=14,pady=14)
+    def row(name,status,value,action=None):
+        box=frame(content,PANEL,highlightbackground=BORDER,highlightthickness=1); box.pack(fill='x',pady=3)
+        colors={'ok':GREEN,'warn':AMBER,'info':MUTED}
+        color=colors.get(status,MUTED)
+        mark=label(box,'●',12,color,PANEL); mark.pack(side='left',padx=(13,9))
+        words=frame(box,PANEL); words.pack(side='left',fill='both',expand=True,pady=9)
+        label(words,name,11,TEXT,PANEL,True).pack(fill='x')
+        val=str(value).replace('\n',' | ')
+        label(words,val[:180]+('…' if len(val)>180 else ''),9,MUTED,PANEL,wraplength=max(260,canvas.winfo_width()-240),justify='left').pack(fill='x',pady=(3,0))
+        if action: button(box,tr('Configurar','Configure'),action,bg=BORDER).pack(side='right',padx=(0,12),pady=8)
+        else:
+            tag={'ok':'OK','warn':tr('ATENÇÃO','CHECK'),'info':'INFO'}.get(status,'INFO')
+            label(box,tag,9,color,PANEL,True).pack(side='right',padx=14)
+    def show_rows(items):
+        for r in items: row(tr(*names.get(r['key'],(r['key'],r['key']))),r['status'],r['value'])
     def render():
-        for i,(pt,en) in enumerate([('Sistema','System'),('Hardware','Hardware'),('GPU / CUs','GPU / CUs'),('CPU / Threads','CPU / Threads')]): card_titles[i].configure(text=tr(pt,en))
-        for i,(pt,en) in enumerate([('Preparação','Setup'),('Hardware','Hardware'),('Emulador','Emulator'),('Arquivos','Files'),('Diagnóstico','Diagnostics'),('Ajustes','Settings')]): tabs.tab(i,text=tr(pt,en))
-        for w in (checks,hw_tree,emu_tree):
-            for k,pt,en in [('item','Item','Item'),('status','Status','Status'),('value','Valor','Value')]: w.heading(k,text=tr(pt,en))
-            w.delete(*w.get_children())
-        refresh.configure(text=tr('Analisar sistema','Scan system'))
-        game_button.configure(text=tr('Configurar diretório do jogo','Configure game directory'))
-        folder_btn.configure(text=tr('Escolher pasta','Browse folder')); file_btn.configure(text=tr('Escolher arquivo','Browse file')); check_btn.configure(text=tr('Verificar','Check')); choose_btn.configure(text=tr('Usar selecionado','Use selected'))
-        log_btn.configure(text=tr('Ler log do kernel','Read kernel log'))
-        toggle_btn.configure(text=('▾ ' if expanded else '▸ ')+tr('Terminal de operações','Operation log'))
-        hw_note.configure(text=tr('Desbloqueios são opcionais. Contagens desconhecidas não comprovam bloqueio. Nenhum script de desbloqueio é executado automaticamente.','Unlocks are optional. Unknown counts do not establish a lock. No unlock script is automatically executed.'))
-        diag_note.configure(text=tr('Os resultados aparecem no terminal recolhível abaixo.','Results appear in the collapsible operation log below.'))
-        settings_note.configure(text=tr('Idioma e caminho são salvos localmente.','Language and path are stored locally.'))
-        d=state['data']
-        if not d: return
-        h=d['hardware']; card_vars[0].set(d['os']); card_vars[1].set(next((r['value'] for r in d['rows'] if r['key']=='gpu'),'Unknown'))
-        card_vars[2].set(str(h['cu'])+' / 40' if h['cu'] is not None else tr('Não verificado','Unknown'))
-        card_vars[3].set(str(h['cores'] or '?')+' / '+str(h['threads'] or '?'))
-        emu_note.configure(text=tr('Caminho CachyOS: pacman / MastaG.','CachyOS path: pacman / MastaG.') if d['os']=='CachyOS' else tr('Caminho Bazzite: AppImage / Decky.','Bazzite path: AppImage / Decky.') if d['os']=='Bazzite' else tr('Sistema não suportado.','Unsupported system.'))
-        labels={'os':tr('Sistema operacional','Operating system'),'cpu_cores':tr('Núcleos físicos (opcional)','Physical cores (optional)'),'cpu_threads':'Threads','gpu_cu':tr('CUs ativos (opcional)','Active CUs (optional)')}
-        for r in d['rows']:
-            vals=(labels.get(r['key'],r['key']),r['status'].upper(),r['value'].replace('\n',' | '))
-            checks.insert('', 'end',values=vals,tags=(r['status'],))
-            if r['key'] in ('gpu','gpu_cu','cpu_cores','cpu_threads','vram','gtt'): hw_tree.insert('','end',values=vals,tags=(r['status'],))
-            if r['key'] in ('emulator','helper'): emu_tree.insert('','end',values=vals,tags=(r['status'],))
-        g=state['game'] or {'kind':'none','status':'warn','path':''}
-        checks.insert('','end',values=(tr('Diretório do jogo','Game directory'),g['status'].upper(),g['kind']+' '+g.get('path','')),tags=(g['status'],))
-        summary.set(tr('Verificações positivas: ','Positive checks: ')+str(sum(r['status']=='ok' for r in d['rows']))+' / '+str(len(d['rows'])))
-    refresh.configure(command=start_scan)
-    log_btn.configure(command=lambda:worker('logs',lambda:run(['journalctl','-k','-b','--no-pager','-n','300'])[1]))
-    chooser.bind('<<ComboboxSelected>>',lambda e:(save(),inspect_game(),render()))
-    root.after(100,poll); inspect_game(); render(); start_scan(); root.mainloop()
+        for w in content.winfo_children(): w.destroy()
+        p=state['page']; d=state['data']; rows=d['rows'] if d else []; h=d.get('hardware',{}) if d else {}; g=state['game']
+        for key,num,pt,en in pages:
+            active=p==key
+            nav_buttons[key].configure(text=num+'    '+tr(pt,en),bg=DARK if active else SIDE,fg=ACCENT if active else MUTED)
+        lang_btn.configure(text='Português' if lang.get()=='pt' else 'English')
+        page_titles={'setup':('Visão geral','Overview'),'hardware':('Hardware','Hardware'),'emulator':('Emulador','Emulator'),'files':('Arquivos','Files'),'diag':('Diagnóstico','Diagnostics'),'settings':('Preferências','Preferences')}
+        title.configure(text=tr(*page_titles[p]))
+        subtitle.configure(text=tr('Central de preparação e diagnóstico da AMD BC-250','AMD BC-250 readiness and diagnostic center'))
+        refresh.configure(text=tr('Analisando…','Scanning…') if state['busy'] else tr('Analisar sistema','Scan system'),state='disabled' if state['busy'] else 'normal')
+        values=[d['os'] if d else '—',next((r['value'] for r in rows if r['key']=='gpu'),'—'),str(h['cu'])+' / 40' if h.get('cu') is not None else '—',str(h.get('cores') or '?')+' / '+str(h.get('threads') or '?')]
+        for i,(pt,en,npt,nen) in enumerate([('SISTEMA','SYSTEM','Distribuição','Distribution'),('HARDWARE','HARDWARE','GPU detectada','Detected GPU'),('GPU / CUs','GPU / CUs','Contagem ativa','Active count'),('CPU / THREADS','CPU / THREADS','Físicos / lógicos','Physical / logical')]):
+            card_titles[i].configure(text=tr(pt,en)); card_values[i].configure(text=values[i]); card_notes[i].configure(text=tr(npt,nen))
+        ok=sum(r['status']=='ok' for r in rows)
+        status_text.configure(text=tr('Analisando hardware…','Scanning hardware…') if state['busy'] else tr('Verificações positivas','Positive checks')+': '+str(ok)+' / '+str(len(rows)))
+        progress.delete('all'); progress.create_rectangle(0,0,150,8,fill=BORDER,width=0); progress.create_rectangle(0,0,150*ok/max(1,len(rows)),8,fill=ACCENT,width=0)
+        update_footer()
+        if state['error']: message(state['error'])
+        if p=='setup':
+            section('Configuração principal','Core configuration')
+            row(tr('Diretório do jogo','Game directory'),g['status'],kind_name(g['kind'])+'  '+g.get('path',''),lambda:switch('files'))
+            show_rows([r for r in rows if r['key'] not in ('cpu_cores','cpu_threads','gpu_cu')])
+            section('Hardware · otimizações opcionais','Hardware · optional optimizations')
+            show_rows([r for r in rows if r['key'] in ('cpu_cores','cpu_threads','gpu_cu')])
+        elif p=='hardware':
+            section('Topologia e memória','Topology and memory')
+            show_rows([r for r in rows if r['key'] in ('gpu','gpu_cu','cpu_cores','cpu_threads','vram','gtt')])
+            message(tr('Contagens desconhecidas não comprovam bloqueio. Nenhum desbloqueio é executado automaticamente.','Unknown counts do not establish a lock. No hardware unlock is executed automatically.'))
+        elif p=='emulator':
+            section('Componentes detectados','Detected components')
+            show_rows([r for r in rows if r['key'] in ('emulator','helper')])
+            message(tr('Compatibilidade do jogo não confirmada.','Game compatibility is not established.'))
+        elif p=='files':
+            section('Localização dos arquivos','File location')
+            box=frame(content,PANEL); box.pack(fill='x',pady=4)
+            ent=tk.Entry(box,textvariable=path,bg=BG,fg=TEXT,insertbackground=TEXT,relief='flat',font=(FONT,11)); ent.pack(fill='x',padx=14,pady=14,ipady=9)
+            ent.bind('<Return>',lambda e:check_path())
+            buttons=frame(box,PANEL); buttons.pack(fill='x',padx=14,pady=(0,14))
+            button(buttons,tr('Escolher pasta','Browse folder'),lambda:pick(True),True).pack(side='left',padx=(0,6))
+            button(buttons,tr('Escolher arquivo','Browse file'),lambda:pick(False)).pack(side='left',padx=6)
+            button(buttons,tr('Verificar','Check'),check_path).pack(side='left',padx=6)
+            row(kind_name(g['kind']),g['status'],g.get('path','')+'  '+tr('Formato identificado; conteúdo não validado.','Format identified; contents not verified.') if g['kind'] in ('zar','pkg') else g.get('path','')+'  '+g['value'])
+            for item in g['candidates']: row(kind_name(item['kind']),item['status'],item['path'],lambda p=item['path']:choose(p))
+        elif p=='diag':
+            section('Registros do sistema','System logs')
+            message(tr('Leia o registro do kernel sem modificar o sistema. A saída fica no terminal recolhível.','Read the kernel log without changing the system. Output is in the collapsible operation log.'))
+            def load():
+                if not expanded: toggle()
+                worker('logs',lambda:run(['journalctl','-k','-b','--no-pager','-n','300'])[1])
+            button(content,tr('Carregar log do kernel','Load kernel log'),load,True).pack(anchor='w',pady=8)
+        else:
+            section('Idioma da interface','Interface language')
+            button(content,tr('Mudar para inglês','Switch to Portuguese'),change_lang,True).pack(anchor='w')
+            message(tr('Idioma e caminho ficam salvos localmente. Nenhuma atualização geral do sistema é iniciada pelo painel.','Language and path are stored locally. The dashboard does not start a full system upgrade.'))
+    root.after(100,poll); render(); start_scan(); root.mainloop()
 if __name__=='__main__':
     parser=argparse.ArgumentParser(); parser.add_argument('--scan',action='store_true'); a=parser.parse_args()
     if a.scan: print(json.dumps(scan(),indent=2))
