@@ -55,7 +55,7 @@ if ! python_ok; then
 fi
 command -v curl >/dev/null || { echo "curl unavailable"; exit 1; }
 echo "Python and Tcl/Tk verified."
-app_ref=fff2b94e9364f752f134661ad978653fbd6d5317
+app_ref=19ee84f810e00cc7ae0f143f9f044ca5b2bb2bdb
 base="https://raw.githubusercontent.com/isaacalvex/BC250-Beach-Setup/$app_ref"
 echo "Downloading application revision $app_ref"
 dest="$HOME/.local/share/bc250-beach-setup"
@@ -67,7 +67,7 @@ for f in main.py; do curl --fail --silent --show-error --location "$base/app/$f"
 import hashlib, pathlib, sys
 data = pathlib.Path(sys.argv[1]).read_bytes()
 actual = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\x00" + data).hexdigest()
-if actual != "1545acda17123fa6c0999ec2c21c7d040391bf54":
+if actual != "a3e0264d292d4ad22b24ded0246dd9e25c2d77f2":
     raise SystemExit("Downloaded source does not match the expected revision.")
 PY
 /usr/bin/python3 -m py_compile "$tmp/main.py"
@@ -86,7 +86,7 @@ cat > "$tmp/shortcut.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=BC250 Beach Setup
-Comment=AMD BC-250 desktop diagnostics (0.3.0-alpha)
+Comment=AMD BC-250 desktop diagnostics (0.4.0-alpha)
 X-BC250-Beach-Setup-Revision=$app_ref
 Exec="$HOME/.local/bin/bc250-beach-setup"
 Icon=utilities-system-monitor
@@ -139,6 +139,8 @@ if desktop is None:
         pass
 desktop = desktop or home / "Desktop"
 def belongs(path):
+    if path.name == "bc250-local-emulator.desktop":
+        return False
     if path.name == canonical:
         return True
     try:
@@ -146,6 +148,8 @@ def belongs(path):
         cp.optionxform = str
         cp.read_string(path.read_text(encoding="utf-8"))
         entry = cp["Desktop Entry"]
+        if "--open-emulator" in entry.get("Exec", ""):
+            return False
         names = [v for k, v in entry.items() if k == "Name" or k.startswith("Name[")]
         if any(re.sub(r'[^a-z0-9]', '', n.casefold()) == "bc250beachsetup" for n in names):
             return True
