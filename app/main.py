@@ -26,75 +26,16 @@ def topology():
             if len(parts)==4 and parts[3].upper() in ('Y','YES','1'):
                 logical+=1
                 if parts[1].isdigit() and parts[2].isdigit(): physical.add((parts[2],parts[1]))
-    rc, out = run(['vulkaninfo','--summary'])
-    # Vulkan summary does not reliably expose active CU count; use OpenCL only if unambiguous.
     rc, cl = run(['clinfo','--raw'])
-    vals=re.findall(r'^\s*\S*\s+CL_DEVICE_MAX_COMPUTE_UNITS\s+(\d+)\s*
-    rows=[]
-    def add(key,status,value): rows.append(dict(key=key,status=status,value=value))
-    osname=distro()
-    add('os','ok' if osname!='Unsupported' else 'warn',osname)
-    k=platform.release()
-    add('kernel','ok' if osname=='CachyOS' and 'bc250' in k else 'info',k)
-    gpu=[]
-    for p in P('/sys/class/drm').glob('card*/device'):
-        if read(p/'vendor')=='0x1002': gpu.append(p)
-    add('gpu','ok' if gpu else 'warn','AMD GPU' if gpu else 'Unknown')
-    for key,name,target in [('vram','mem_info_vram_total',512*1024**2),('gtt','mem_info_gtt_total',14*1024**3)]:
-        vals=[int(v) for p in gpu if (v:=read(p/name)).isdigit()]
-        n=max(vals,default=0)
-        add(key,('ok' if (n==target if key=='vram' else n>=target) else 'warn') if vals else 'info',f'{n/1024**3:.2f} GiB' if vals else 'Unknown')
-    rc,v=run(['vulkaninfo','--summary'])
-    add('vulkan','ok' if rc==0 and 'radv' in v.lower() else 'warn',v[-1800:])
-    for name in ['sched_policy','vm_update_mode','cwsr_enable']:
-        v=read('/sys/module/amdgpu/parameters/'+name)
-        add(name,'info',v or 'Unknown')
-    add('ttm','info',read('/sys/module/ttm/parameters/pages_limit') or 'Unknown')
-    add('zswap','info',read('/sys/module/zswap/parameters/enabled') or 'Unknown')
-    add('swap','info',run(['swapon','--show'])[1] or 'None')
-    rc,v=run(['systemctl','is-active','kyty-lodhw.service'])
-    add('helper','ok' if rc==0 else 'warn',v)
-    exe=shutil.which('kytyps5-native')
-    images=list((P.home()/'Applications').glob('*Kyty*.AppImage'))
-    add('emulator','ok' if exe or images else 'warn',exe or ', '.join(map(str,images)) or 'Not detected')
-    hw=topology()
-    add('cpu_cores','info',str(hw['cores']) if hw['cores'] is not None else 'Unknown')
-    add('cpu_threads','info',str(hw['threads']) if hw['threads'] is not None else 'Unknown')
-    add('gpu_cu','ok' if hw['cu']==40 else 'info',str(hw['cu']) if hw['cu'] is not None else 'Unknown')
-    return {'os':osname,'rows':rows,'hardware':hw}
-def inspect(path):
-    def result(status, kind, value, p=None, candidates=None):
-        return {'status':status,'kind':kind,'value':value,'path':str(p) if p else '', 'candidates':candidates or []}
-    if not isinstance(path,str) or not path.strip(): return result('warn','none','no_path')
-    try:
-        p=P(path.strip()).expanduser().resolve()
-        def extracted(d):
-            return d.is_dir() and (d/'eboot.bin').is_file() and (d/'sce_sys/param.json').is_file()
-        def file_kind(d):
-            return d.suffix.lower()[1:] if d.is_file() and d.suffix.lower() in ('.zar','.pkg') else None
-        def classify(d):
-            if extracted(d): return result('ok','extracted','structure_present',d)
-            kind=file_kind(d)
-            if kind: return result('info',kind,'archive_present',d)
-            return None
-        direct=classify(p)
-        if direct: return direct
-        if p.is_dir():
-            matches=[]
-            for child in sorted(p.iterdir(),key=lambda x:x.name.casefold()):
-                item=classify(child)
-                if item: matches.append(item)
-                if len(matches)>=100: break
-            if len(matches)==1: return matches[0]
-            if matches: return result('warn','multiple','choose_candidate',p,matches)
-            return result('warn','unknown','missing_structure',p)
-        return result('warn','unknown','missing_path',p)
-    except (OSError,ValueError,RuntimeError):
-        return result('warn','unknown','unreadable')
-,cl,re.M) if rc==0 else []
-    # Do not attribute a generic OpenCL device to the BC250 without positive identification.
-    cu=int(vals[0]) if len(vals)==1 and 'AMD' in cl and re.search(r'cyan.skillfish|bc.?250',cl,re.I) else None
+    vals=[]
+    if rc==0:
+        for line in cl.splitlines():
+            parts=line.split()
+            if 'CL_DEVICE_MAX_COMPUTE_UNITS' in parts and parts[-1].isdigit():
+                vals.append(int(parts[-1]))
+    cu=vals[0] if len(vals)==1 and re.search(r'AMD',cl,re.I) and re.search(r'cyan.skillfish|bc.?250',cl,re.I) else None
     return {'cores':len(physical) or None,'threads':logical or None,'cu':cu}
+
 def scan():
     rows=[]
     def add(key,status,value): rows.append(dict(key=key,status=status,value=value))
