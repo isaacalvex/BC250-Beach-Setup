@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import argparse, json, os, platform, shutil, subprocess, pathlib, re, tempfile
+import argparse, json, os, platform, shutil, subprocess, pathlib, re, tempfile, time, stat
 P=pathlib.Path
 ROOT=P(__file__).resolve().parent
 def read(path):
@@ -15,6 +15,43 @@ def distro():
     if 'bazzite' in s: return 'Bazzite'
     if 'cachyos' in s: return 'CachyOS'
     return 'Unsupported'
+def detect_hardware_tools():
+    home=P.home()
+    def find(names,paths):
+        return next((x for n in names if (x:=shutil.which(n))),None) or next((str(p) for p in paths if p.is_file()),'')
+    cli=find(('bc250-control-center-cli',),(home/'.local/bin/bc250-control-center-cli',P('/usr/local/bin/bc250-control-center-cli'),P('/usr/bin/bc250-control-center-cli')))
+    center=cli or find(('bc250-control-center',),(home/'.local/bin/bc250-control-center',P('/usr/bin/bc250-control-center')))
+    if not center and P('/usr/libexec/bc250-control-center').is_dir(): center='/usr/libexec/bc250-control-center'
+    toolkit=find(('bc250-toolkit','bc250-toolkit.sh'),[p/'bc250-toolkit.sh' for p in (home,home/'Downloads',home/'bc250-toolkit',home/'Downloads/bc250-toolkit',P('/usr/local/bin'),P('/opt/bc250-toolkit'))])
+    return {'control_center':center,'control_cli':cli,'redbeard':toolkit}
+
+def control_center_snapshot():
+    path=P('/run/bc250-control-center/cu-live-state.json')
+    try:
+        parent=path.parent.lstat()
+        if not stat.S_ISDIR(parent.st_mode) or parent.st_uid!=0 or parent.st_mode & 0o022: return None
+        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        with os.fdopen(fd,'rb') as stream:
+            meta=os.fstat(stream.fileno())
+            if not stat.S_ISREG(meta.st_mode) or meta.st_uid!=0 or meta.st_mode & 0o022 or meta.st_size>131072: return None
+            data=json.loads(stream.read(131073))
+        if not isinstance(data,dict) or data.get('schema')!=1 or data.get('producer')!='bc250-quick-access-helper' or data.get('helper_protocol')!=21: return None
+        boot=read('/proc/sys/kernel/random/boot_id')
+        if not boot or data.get('boot_id')!=boot: return None
+        timestamp=data.get('observed_at_unix_ms')
+        if type(timestamp) is not int or not 0<=time.time()-timestamp/1000<=300: return None
+        active=data.get('cu_active_cus'); masks=data.get('cu_masks')
+        if type(active) is not int or active not in range(24,41,2) or data.get('cu_total_cus')!=40: return None
+        if not isinstance(masks,list) or len(masks)!=4 or any(type(m) is not int or not 0<=m<=31 for m in masks): return None
+        if active!=sum(bin(m).count('1')*2 for m in masks): return None
+        raw=data.get('raw_dashboard','')
+        if not isinstance(raw,str): return None
+        raw=re.sub(r'\x1b\[[0-9;?]*[A-Za-z]','',raw)
+        if re.findall(r'CUs\s+active\s*&?\s*routed\s*:\s*(\d+)\s*/\s*40',raw,re.I)!=[str(active)]: return None
+        return {'cu':active,'age':round(time.time()-timestamp/1000)}
+    except (OSError,ValueError,TypeError):
+        return None
+
 def topology():
     rc, out = run(['lscpu','-p=CPU,CORE,SOCKET,ONLINE'])
     physical=set()
@@ -26,6 +63,17 @@ def topology():
             if len(parts)==4 and parts[3].upper() in ('Y','YES','1'):
                 logical+=1
                 if parts[1].isdigit() and parts[2].isdigit(): physical.add((parts[2],parts[1]))
+    tools=detect_hardware_tools()
+    cpu_source='Linux / lscpu'
+    if tools['control_cli']:
+        rc,raw=run([tools['control_cli'],'--json','telemetry'])
+        if rc==0:
+            try:
+                data=json.loads(raw)
+                if isinstance(data,dict) and type(data.get('physical_cores')) is int and data['physical_cores']==len(physical) and data.get('boot_id')==read('/proc/sys/kernel/random/boot_id'):
+                    cpu_source='Control Center + lscpu'
+            except (ValueError,TypeError): pass
+    snapshot=control_center_snapshot() if tools['control_center'] else None
     rc, cl = run(['clinfo','--raw'])
     vals=[]
     if rc==0:
@@ -34,7 +82,7 @@ def topology():
             if 'CL_DEVICE_MAX_COMPUTE_UNITS' in parts and parts[-1].isdigit():
                 vals.append(int(parts[-1]))
     cu=vals[0] if len(vals)==1 and re.search(r'AMD',cl,re.I) and re.search(r'cyan.skillfish|bc.?250',cl,re.I) else None
-    return {'cores':len(physical) or None,'threads':logical or None,'cu':cu}
+    return {'cores':len(physical) or None,'threads':logical or None,'cu':snapshot['cu'] if snapshot else cu,'cu_source':'Control Center snapshot' if snapshot else 'OpenCL / driver' if cu is not None else 'Unavailable','cu_age':snapshot['age'] if snapshot else None,'cpu_source':cpu_source,'tools':tools}
 
 def scan():
     rows=[]
@@ -42,7 +90,7 @@ def scan():
     osname=distro()
     add('os','ok' if osname!='Unsupported' else 'warn',osname)
     k=platform.release()
-    add('kernel','ok' if osname=='CachyOS' and 'bc250' in k else 'info',k)
+    add('kernel',('ok' if 'bc250' in k.lower() else 'warn') if osname=='CachyOS' else 'info',k)
     gpu=[]
     for p in P('/sys/class/drm').glob('card*/device'):
         if read(p/'vendor')=='0x1002': gpu.append(p)
@@ -64,9 +112,11 @@ def scan():
     exe=emulator_path('')
     add('emulator','ok' if exe else 'warn',exe or 'Not detected')
     hw=topology()
-    add('cpu_cores','info',str(hw['cores']) if hw['cores'] is not None else 'Unknown')
-    add('cpu_threads','info',str(hw['threads']) if hw['threads'] is not None else 'Unknown')
-    add('gpu_cu','ok' if hw['cu']==40 else 'info',str(hw['cu']) if hw['cu'] is not None else 'Unknown')
+    add('cpu_cores','info',str(hw['cores'])+' / 8 · '+hw.get('cpu_source','Linux') if hw['cores'] is not None else 'Unknown')
+    add('cpu_threads','info',str(hw['threads'])+' / 16 · Linux / lscpu' if hw['threads'] is not None else 'Unknown')
+    add('gpu_cu','info',str(hw['cu'])+' / 40 · '+hw.get('cu_source','Unknown') if hw['cu'] is not None else 'Unknown')
+    for key in ('control_center','redbeard'):
+        add(key,'info',hw.get('tools',{}).get(key) or 'Not detected')
     return {'os':osname,'rows':rows,'hardware':hw}
 def inspect(path):
     def result(status, kind, value, p=None, candidates=None):
@@ -296,11 +346,11 @@ def desktop():
         ent.pack(fill='x',ipady=7)
         return holder,ent
     shell=frame(root); shell.pack(fill='both',expand=True)
-    side=frame(shell,SIDE,width=220); side.pack(side='left',fill='y'); side.pack_propagate(False)
+    side=frame(shell,SIDE,width=220); side.pack_propagate(False)
     brand=frame(side,SIDE); brand.pack(fill='x',padx=24,pady=(26,26))
     label(brand,'BC250',21,ACCENT,SIDE,True).pack(anchor='w')
     label(brand,'Beach Setup',11,TEXT,SIDE,True).pack(anchor='w')
-    label(brand,'0.7 ALPHA',8,MUTED,SIDE).pack(anchor='w',pady=(9,0))
+    label(brand,'0.8 ALPHA',8,MUTED,SIDE).pack(anchor='w',pady=(9,0))
     nav=frame(side,SIDE); nav.pack(fill='x',padx=12)
     setup_label=label(nav,size=9,color=MUTED,bg=SIDE,bold=True); setup_label.pack(anchor='w',padx=12,pady=(0,8))
     main=frame(shell); main.pack(side='left',fill='both',expand=True,padx=28,pady=24)
@@ -309,6 +359,7 @@ def desktop():
     title=label(headings,size=19,bold=True); title.pack(anchor='w')
     subtitle=label(headings,size=9,color=MUTED); subtitle.pack(anchor='w',pady=(4,0))
     toolbar=frame(main); toolbar.pack(fill='x',pady=(14,0))
+    top_nav=frame(main); top_nav.pack(fill='x',pady=(14,0))
     refresh=button(toolbar,'',lambda:start_scan()); refresh.pack(side='right')
     resolve_btn=button(toolbar,'',lambda:resolve_pending(),True); resolve_btn.pack(side='right',padx=(0,8))
     cards=frame(main); cards.pack(fill='x',pady=(18,10))
@@ -368,7 +419,7 @@ def desktop():
         footnote.configure(text=tr('Diagnóstico experimental • local','Experimental diagnostics • local'))
     state={'page':'setup','data':None,'game':inspect(path.get()),'busy':False,'error':None}
     jobs=queue.Queue()
-    steps=[('setup','01','Preparação','Overview'),('hardware','02','Hardware','Hardware'),('emulator','03','Emulador','Emulator'),('files','04','Arquivos','Files')]
+    steps=[('setup','','Requisitos','Requirements'),('files','','Arquivos','Files')]
     utilities=[('diag','','Diagnóstico','Diagnostics'),('settings','','Ajustes','Settings')]
     pages=steps+utilities
     nav_buttons={}
@@ -380,19 +431,19 @@ def desktop():
             i=keys.index(state['page'])+delta
             if 0<=i<len(keys): switch(keys[i])
     for key,num,pt,en in steps:
-        b=button(nav,'',lambda k=key:switch(k),bg=SIDE)
-        b.configure(anchor='w',padx=12,pady=11); b.pack(fill='x',pady=2); nav_buttons[key]=b
+        b=button(top_nav,'',lambda k=key:switch(k),bg=BG)
+        b.configure(padx=14,pady=7); b.pack(side='left',padx=(0,6)); nav_buttons[key]=b
     bottom=frame(side,SIDE); bottom.pack(side='bottom',fill='x',padx=14,pady=16)
     frame(bottom,BORDER,height=1).pack(fill='x',pady=(0,10))
     utility_label=label(bottom,size=9,color=MUTED,bg=SIDE,bold=True); utility_label.pack(anchor='w',padx=8,pady=(0,4))
     for key,num,pt,en in utilities:
-        b=button(bottom,'',lambda k=key:switch(k),bg=SIDE)
-        b.configure(anchor='w',padx=8,pady=9); b.pack(fill='x',pady=2); nav_buttons[key]=b
+        b=button(top_nav,'',lambda k=key:switch(k),bg=BG)
+        b.configure(padx=14,pady=7); b.pack(side='right',padx=(6,0)); nav_buttons[key]=b
     frame(bottom,BORDER,height=1).pack(fill='x',pady=10)
     label(bottom,'PT / EN',9,MUTED,SIDE,True).pack(anchor='w')
     def change_lang():
         lang.set('en' if lang.get()=='pt' else 'pt'); save(); render()
-    lang_btn=button(bottom,'',change_lang,bg=BORDER); lang_btn.pack(fill='x',pady=(7,0))
+    lang_btn=button(top_nav,'',change_lang,bg=PANEL); lang_btn.pack(side='right',padx=6)
     names={'os':('Sistema operacional','Operating system'),'kernel':('Kernel Linux','Linux kernel'),'gpu':('Dispositivo gráfico','Graphics device'),'vram':('Memória VRAM','VRAM'),'gtt':('Memória GTT','GTT'),'vulkan':('Driver Vulkan','Vulkan driver'),'ttm':('Limite TTM','TTM limit'),'zswap':('Zswap','Zswap'),'swap':('Swap','Swap'),'helper':('Serviço auxiliar','Helper service'),'emulator':('KytyPS5-Native','KytyPS5-Native'),'cpu_cores':('Núcleos físicos','Physical cores'),'cpu_threads':('Processadores lógicos','Logical processors'),'gpu_cu':('Compute Units ativos','Active Compute Units'),'sched_policy':('AMDGPU sched_policy','AMDGPU sched_policy'),'vm_update_mode':('AMDGPU vm_update_mode','AMDGPU vm_update_mode'),'cwsr_enable':('AMDGPU cwsr_enable','AMDGPU cwsr_enable')}
     def kind_name(k):
         return {'none':tr('Não configurado','Not configured'),'extracted':tr('Jogo extraído','Extracted game'),'zar':'ZAR','pkg':'PKG','multiple':tr('Vários itens','Multiple items'),'unknown':tr('Desconhecido','Unknown')}.get(k,k)
@@ -443,7 +494,8 @@ def desktop():
             frame(box,width=82,height=1).grid(row=0,column=3)
         frame(box,BORDER,height=1).grid(row=1,column=0,columnspan=4,sticky='ew')
     def fix(key):
-        if key in ('emulator','gamescope'): switch('files'); return
+        if key in ('emulator','game'): switch('files'); return
+        if key=='gamescope': install_gamescope(); return
         if key=='vulkan' and not shutil.which('vulkaninfo'):
             if distro()=='CachyOS':
                 if not messagebox.askyesno(tr('Instalar dependência','Install dependency'),tr('Instalar somente vulkan-tools pelo Pacman? Não será feita atualização geral.','Install only vulkan-tools through Pacman? No full upgrade.')): return
@@ -453,6 +505,7 @@ def desktop():
                     messagebox.showinfo('BC250',tr('Após concluir no terminal, clique em Analisar sistema.','After the terminal completes, scan again.'))
                     return
         details={
+            'kernel':tr('CachyOS: confira o kernel BC250 compatível e o gerenciador de boot no projeto MastaG. Bazzite: use uma imagem compatível com a distribuição. A revisão não altera a entrada de boot automaticamente.','CachyOS: review the compatible BC250 kernel and boot manager with MastaG. Bazzite: use a compatible distribution image. No automatic boot changes.'),
             'vram':tr('Verifique a configuração de memória no utilitário oficial da placa. Não será alterada automaticamente.','Review memory configuration in the official board utility. No automatic change.'),
             'gtt':tr('Verifique a configuração GTT do sistema. Alterações de kernel não são automáticas.','Review system GTT configuration. Kernel changes are not automatic.'),
             'gpu':tr('Verifique se a GPU AMD é reconhecida pelo sistema.','Check whether the AMD GPU is recognized by the system.'),
@@ -610,7 +663,7 @@ def desktop():
         else: footnote.pack(side='right')
         lang_btn.configure(text='Português' if lang.get()=='pt' else 'English')
         page_titles={'setup':('Visão geral','Overview'),'hardware':('Hardware','Hardware'),'emulator':('Emulador','Emulator'),'files':('Arquivos','Files'),'diag':('Diagnóstico','Diagnostics'),'settings':('Preferências','Preferences')}
-        title.configure(text=tr(*page_titles[p]))
+        title.configure(text='BC250 Beach Setup · '+tr(*page_titles[p]))
         subtitle.configure(text=tr('Central de preparação e diagnóstico da AMD BC-250','AMD BC-250 readiness and diagnostic center'))
         refresh.configure(text=tr('Analisando…','Scanning…') if state['busy'] else tr('Analisar sistema','Scan system'),state='disabled' if state['busy'] else 'normal')
         resolve_btn.configure(text=tr('Resolver pendências','Resolve pending checks'),state='disabled' if state['busy'] or not d else 'normal')
@@ -626,15 +679,36 @@ def desktop():
         if state['error']: message(state['error'])
         if p=='setup':
             section('Requisitos de preparação','Setup requirements')
-            row(tr('Diretório do jogo','Game directory'),g['status'],kind_name(g['kind'])+'  '+g.get('path',''),lambda:switch('files'))
-            primary=[r for r in rows if r['key'] in ('os','kernel','gpu','vram','gtt','vulkan','helper','emulator')]
-            primary.sort(key=lambda r: 0 if r['status']=='warn' else 1 if r['status']=='ok' else 2)
-            show_rows(primary)
-            if gs.get():
-                gs_found=shutil.which('gamescope')
-                row('Gamescope','ok' if gs_found else 'warn',gs_found or tr('Não instalado','Not installed'),None if gs_found else install_gamescope,tr('Corrigir','Fix'))
-            section('Informações e verificações adicionais','Additional information and checks')
-            show_rows([r for r in rows if r not in primary])
+            entries=[dict(r) for r in rows]
+            for r in entries:
+                if r['key']=='emulator':
+                    exe=emulator_path(emu_path.get()); r.update(status='ok' if exe else 'warn',value=exe or tr('Selecione o executável','Select executable'))
+            entries.append({'key':'game','status':g['status'],'value':kind_name(g['kind'])+' '+g.get('path','')})
+            gs_found=shutil.which('gamescope')
+            entries.append({'key':'gamescope','status':'ok' if gs_found else 'warn' if gs.get() else 'info','value':gs_found or tr('Não instalado (opcional)','Not installed (optional)')})
+            primary_keys=('os','kernel','gpu','vram','gtt','vulkan','helper','emulator','game','gamescope')
+            groups=[([r for r in entries if r['key'] in primary_keys],None),([r for r in entries if r['key'] not in primary_keys],tr('Hardware e informações adicionais','Hardware and additional information'))]
+            for group,heading in groups:
+                if heading: label(content,heading,12,TEXT,BG,True).pack(fill='x',pady=(18,10))
+                group.sort(key=lambda r: {'warn':0,'ok':1,'info':2}.get(r['status'],2))
+                grid=frame(content); grid.pack(fill='x')
+                cols=3 if main.winfo_width()>980 else 2
+                for i in range(cols): grid.columnconfigure(i,weight=1,uniform='requirements')
+                for i,r in enumerate(group):
+                    key=r['key']; status=r['status']
+                    bg={'warn':'#342125','ok':'#1c2928','info':PANEL}.get(status,PANEL)
+                    color={'warn':'#ff969a','ok':GREEN,'info':MUTED}.get(status,MUTED)
+                    outer,tile=surface(grid,bg=bg,radius=14)
+                    outer.grid(row=i//cols,column=i%cols,sticky='nsew',padx=5,pady=5)
+                    name=tr(*names.get(key,('Diretório do jogo','Game directory') if key=='game' else ('Gamescope','Gamescope') if key=='gamescope' else ('Control Center','Control Center') if key=='control_center' else ('Red Beard Setup Tool','Red Beard Setup Tool') if key=='redbeard' else (key,key)))
+                    label(tile,name,10,TEXT,bg,True).pack(fill='x',pady=(7,4))
+                    label(tile,{'warn':tr('Pendente','Pending'),'ok':tr('Pronto','Ready'),'info':tr('Informativo','Info')}[status],9,color,bg).pack(fill='x')
+                    value=str(r['value']).replace('\n',' ')
+                    if key=='vulkan': value=tr('RADV detectado','RADV detected') if status=='ok' else tr('Verifique o driver ou ferramenta Vulkan','Check driver or Vulkan tool')
+                    label(tile,value[:110]+('…' if len(value)>110 else ''),9,MUTED,bg,wraplength=210,justify='left').pack(fill='x',pady=(6,8))
+                    if status=='warn':
+                        button(tile,tr('Corrigir','Fix'),lambda k=key:fix(k),bg='#583036').pack(anchor='w',pady=(0,6))
+                    else: frame(tile,bg,height=34).pack(fill='x',pady=(0,6))
         elif p=='hardware':
             section('Topologia e memória','Topology and memory')
             show_rows([r for r in rows if r['key'] in ('gpu','gpu_cu','cpu_cores','cpu_threads','vram','gtt')])
