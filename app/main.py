@@ -150,6 +150,18 @@ def open_emulator():
     os.chdir(str(P(exe).parent))
     os.execv(args[0] if args else exe,args+[exe])
 
+def pending_plan(data, game, emulator, gamescope_enabled, which=shutil.which):
+    rows={r['key']:r for r in data.get('rows',[])}
+    keys=[k for k,r in rows.items() if r['status']=='warn' and k!='emulator']
+    if not emulator: keys.append('emulator')
+    if game.get('status')=='warn': keys.append('game')
+    if gamescope_enabled and not which('gamescope'): keys.append('gamescope')
+    packages={}
+    if data.get('os')=='CachyOS' and which('pkexec') and which('pacman'):
+        if 'vulkan' in keys and not which('vulkaninfo'): packages['vulkan']='vulkan-tools'
+        if 'gamescope' in keys: packages['gamescope']='gamescope'
+    return [(key,packages.get(key)) for key in keys]
+
 def desktop():
     import tkinter as tk
     from tkinter import ttk, filedialog, messagebox
@@ -200,7 +212,8 @@ def desktop():
     headings=frame(head); headings.pack(side='left',fill='x',expand=True)
     title=label(headings,size=23,bold=True); title.pack(anchor='w')
     subtitle=label(headings,size=10,color=MUTED); subtitle.pack(anchor='w',pady=(4,0))
-    refresh=button(head,'',lambda:start_scan(),True); refresh.pack(side='right',anchor='n')
+    refresh=button(head,'',lambda:start_scan()); refresh.pack(side='right',anchor='n')
+    resolve_btn=button(head,'',lambda:resolve_pending(),True); resolve_btn.pack(side='right',anchor='n',padx=8)
     cards=frame(main); cards.pack(fill='x',pady=(22,16))
     card_titles=[]; card_values=[]; card_notes=[]
     for i in range(4):
@@ -368,6 +381,93 @@ def desktop():
                 subprocess.Popen([shutil.which('konsole'),'-e','sudo','pacman','-S','gamescope'])
         else: messagebox.showinfo('Gamescope',tr('Use o gerenciador de pacotes da distribuição. Nenhuma alteração automática foi feita.','Use the distribution package manager. No automatic change was made.'))
 
+    def resolve_pending():
+        if state['busy'] or not state['data']: return
+        plan=pending_plan(state['data'],state['game'],emulator_path(emu_path.get()),gs.get())
+        win=tk.Toplevel(root); win.title(tr('Resolver pendências','Resolve pending checks'))
+        win.configure(bg=BG); win.geometry('680x580'); win.minsize(540,420); win.transient(root); win.grab_set()
+        outer=frame(win); outer.pack(fill='both',expand=True,padx=18,pady=16)
+        label(outer,tr('Resolver pendências','Resolve pending checks'),20,ACCENT,BG,True).pack(fill='x')
+        label(outer,tr('Somente ações verificadas; sem atualização geral.','Verified actions only; no full system upgrade.'),10,MUTED).pack(fill='x',pady=(4,10))
+        count=label(outer,'0%',20,ACCENT,BG,True); count.pack(anchor='w')
+        style.configure('Beach.Horizontal.TProgressbar',troughcolor=PANEL,background=ACCENT,bordercolor=PANEL,lightcolor=ACCENT,darkcolor=ACCENT)
+        bar=ttk.Progressbar(outer,maximum=max(1,len(plan)),style='Beach.Horizontal.TProgressbar'); bar.pack(fill='x',pady=(4,8))
+        summary=label(outer,tr('Revise as ações antes de iniciar.','Review actions before starting.'),10,MUTED); summary.pack(fill='x')
+        listbox=tk.Listbox(outer,height=7,bg=PANEL,fg=TEXT,relief='flat',font=(FONT,10),selectbackground=BORDER)
+        listbox.pack(fill='both',expand=True,pady=8)
+        def name(k):
+            return tr(*names.get(k,('Diretório do jogo','Game directory') if k=='game' else ('Gamescope','Gamescope') if k=='gamescope' else (k,k)))
+        for k,pkg in plan:
+            listbox.insert('end',name(k)+'  —  '+(tr('Instalar ','Install ')+pkg if pkg else tr('Ação manual','Manual action')))
+        label(outer,tr('Terminal de operações · somente leitura','Operation terminal · read only'),10,MUTED,BG,True).pack(fill='x')
+        terminal=tk.Text(outer,height=7,bg='#09121e',fg=TEXT,relief='flat',font=('DejaVu Sans Mono',9),wrap='word',state='disabled')
+        terminal.pack(fill='x',pady=(5,8))
+        actions=frame(outer); actions.pack(fill='x')
+        active=False; done=False; events=queue.Queue()
+        packages=list(dict.fromkeys(pkg for _,pkg in plan if pkg))
+        def append(line):
+            terminal.configure(state='normal'); terminal.insert('end',str(line)+'\n'); terminal.see('end'); terminal.configure(state='disabled')
+            log(line)
+        def close():
+            if active: return
+            win.destroy()
+        close_btn=button(actions,tr('Fechar','Close'),close); close_btn.pack(side='right')
+        def begin():
+            nonlocal active
+            if active or done: return
+            active=True; start_btn.configure(state='disabled'); close_btn.configure(state='disabled')
+            if packages:
+                summary.configure(text=tr('Autorize a instalação na janela segura do sistema.','Authorize installation in the secure system dialog.'))
+                append(tr('Aguardando autenticação do sistema. A senha não é capturada pelo aplicativo.','Waiting for system authentication. The app does not capture the password.'))
+            def work():
+                rc=0
+                if packages:
+                    try:
+                        cmd=[shutil.which('pkexec'),'--disable-internal-agent',shutil.which('pacman'),'-S','--needed','--noconfirm']+packages
+                        if not cmd[0] or not cmd[2]: raise OSError('Package manager unavailable')
+                        proc=subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors='replace',bufsize=1)
+                        for line in proc.stdout: events.put(('log',line.rstrip()))
+                        rc=proc.wait()
+                    except OSError as exc:
+                        rc=1; events.put(('log',str(exc)))
+                    events.put(('log','Package manager exit code: '+str(rc)))
+                for i,(key,pkg) in enumerate(plan):
+                    verified=bool(pkg and rc==0 and shutil.which('vulkaninfo' if key=='vulkan' else 'gamescope'))
+                    events.put(('step',(i,key,pkg,verified)))
+                try: events.put(('result',scan()))
+                except Exception as exc: events.put(('scan_error',str(exc)))
+            threading.Thread(target=work,daemon=True).start()
+        start_btn=button(actions,tr('Autorizar e iniciar','Authorize and start'),begin,True); start_btn.pack(side='left')
+        if not plan:
+            start_btn.configure(state='disabled'); summary.configure(text=tr('Nenhuma pendência detectada.','No pending checks detected.'))
+        elif not packages:
+            start_btn.configure(text=tr('Revisar pendências','Review pending checks'))
+        win.protocol('WM_DELETE_WINDOW',close)
+        def pump():
+            nonlocal active,done
+            if not win.winfo_exists(): return
+            try:
+                while True:
+                    kind,value=events.get_nowait()
+                    if kind=='log': append(value)
+                    elif kind=='step':
+                        i,key,pkg,verified=value
+                        status=tr('Dependência disponível','Dependency available') if verified else tr('Ainda pendente','Still pending')
+                        listbox.delete(i); listbox.insert(i,name(key)+'  —  '+status)
+                        bar['value']=i+1; count.configure(text=str(round(100*(i+1)/max(1,len(plan))))+'%')
+                    elif kind in ('result','scan_error'):
+                        active=False; done=True; close_btn.configure(state='normal')
+                        if kind=='result':
+                            state['data']=value
+                            remaining=pending_plan(value,state['game'],emulator_path(emu_path.get()),gs.get())
+                            summary.configure(text=tr('Verificação concluída. Pendências restantes: ','Review complete. Remaining checks: ')+str(len(remaining)))
+                            append(tr('Diagnóstico atualizado.','Diagnostics refreshed.')); render()
+                        else:
+                            summary.configure(text=tr('Falha ao verificar novamente.','Rescan failed.')); append(value)
+            except queue.Empty: pass
+            win.after(100,pump)
+        win.after(100,pump)
+
     def render():
         for w in content.winfo_children(): w.destroy()
         p=state['page']; d=state['data']; rows=d['rows'] if d else []; h=d.get('hardware',{}) if d else {}; g=state['game']
@@ -390,6 +490,7 @@ def desktop():
         title.configure(text=tr(*page_titles[p]))
         subtitle.configure(text=tr('Central de preparação e diagnóstico da AMD BC-250','AMD BC-250 readiness and diagnostic center'))
         refresh.configure(text=tr('Analisando…','Scanning…') if state['busy'] else tr('Analisar sistema','Scan system'),state='disabled' if state['busy'] else 'normal')
+        resolve_btn.configure(text=tr('Resolver pendências','Resolve pending checks'),state='disabled' if state['busy'] or not d else 'normal')
         values=[d['os'] if d else '—',next((r['value'] for r in rows if r['key']=='gpu'),'—'),str(h['cu'])+' / 40' if h.get('cu') is not None else '—',str(h.get('cores') or '?')+' / '+str(h.get('threads') or '?')]
         for i,(pt,en,npt,nen) in enumerate([('SISTEMA','SYSTEM','Distribuição','Distribution'),('HARDWARE','HARDWARE','GPU detectada','Detected GPU'),('GPU / CUs','GPU / CUs','Contagem ativa','Active count'),('CPU / THREADS','CPU / THREADS','Físicos / lógicos','Physical / logical')]):
             card_titles[i].configure(text=tr(pt,en)); card_values[i].configure(text=values[i]); card_notes[i].configure(text=tr(npt,nen))
