@@ -43,35 +43,73 @@ def scan():
     exe=emulator_path('')
     add('emulator','ok' if exe else 'warn',exe or 'Not detected')
     return {'os':osname,'rows':rows,'hardware':{}}
+def file_result(status, kind, value, p=None, candidates=None):
+    return {'status':status,'kind':kind,'value':value,'path':str(p) if p else '', 'candidates':candidates or []}
+
+def classify_local(p):
+    if p.is_dir() and (p/'eboot.bin').is_file() and (p/'sce_sys/param.json').is_file():
+        return file_result('ok','extracted','structure_present',p)
+    if p.is_file() and p.suffix.lower() in ('.zar','.pkg'):
+        return file_result('info',p.suffix.lower()[1:],'archive_present',p)
+    return None
+
+def search_local(roots, max_depth=8, max_dirs=5000, max_matches=100):
+    # Bounded search, without following directory symlinks or opening archive contents.
+    matches={}; visited=0
+    for root in roots:
+        if root.is_symlink(): continue
+        direct=classify_local(root)
+        if direct: matches[str(root)]=direct; continue
+        if not root.is_dir(): continue
+        for folder, dirs, files in os.walk(root,followlinks=False):
+            visited+=1
+            if visited>max_dirs or len(matches)>=max_matches: return list(matches.values()),True
+            p=P(folder)
+            depth=len(p.relative_to(root).parts)
+            dirs[:]=sorted(d for d in dirs if not d.startswith('.') and not (p/d).is_symlink())
+            found=classify_local(p)
+            if found:
+                matches[str(p)]=found
+                dirs[:]=[]
+                continue
+            if depth>=max_depth: dirs[:]=[]
+            for filename in sorted(files):
+                q=p/filename
+                if q.suffix.lower() in ('.pkg','.zar') and not q.is_symlink() and q.is_file():
+                    matches[str(q)]=file_result('info',q.suffix.lower()[1:],'archive_present',q)
+                    if len(matches)>=max_matches: return list(matches.values()),True
+    return list(matches.values()),False
+
 def inspect(path):
-    def result(status, kind, value, p=None, candidates=None):
-        return {'status':status,'kind':kind,'value':value,'path':str(p) if p else '', 'candidates':candidates or []}
-    if not isinstance(path,str) or not path.strip(): return result('warn','none','no_path')
+    if not isinstance(path,str) or not path.strip(): return file_result('warn','none','no_path')
     try:
         p=P(path.strip()).expanduser().resolve()
-        def extracted(d):
-            return d.is_dir() and (d/'eboot.bin').is_file() and (d/'sce_sys/param.json').is_file()
-        def file_kind(d):
-            return d.suffix.lower()[1:] if d.is_file() and d.suffix.lower() in ('.zar','.pkg') else None
-        def classify(d):
-            if extracted(d): return result('ok','extracted','structure_present',d)
-            kind=file_kind(d)
-            if kind: return result('info',kind,'archive_present',d)
-            return None
-        direct=classify(p)
+        direct=classify_local(p)
         if direct: return direct
         if p.is_dir():
-            matches=[]
-            for child in sorted(p.iterdir(),key=lambda x:x.name.casefold()):
-                item=classify(child)
-                if item: matches.append(item)
-                if len(matches)>=100: break
-            if len(matches)==1: return matches[0]
-            if matches: return result('warn','multiple','choose_candidate',p,matches)
-            return result('warn','unknown','missing_structure',p)
-        return result('warn','unknown','missing_path',p)
+            matches,limited=search_local([p])
+            if len(matches)==1 and not limited: return matches[0]
+            if matches: return file_result('warn','multiple','search_limited' if limited else 'choose_candidate',p,matches)
+            return file_result('warn','unknown','search_limited' if limited else 'missing_structure',p)
+        return file_result('warn','unknown','missing_path',p)
     except (OSError,ValueError,RuntimeError):
-        return result('warn','unknown','unreadable')
+        return file_result('warn','unknown','unreadable')
+
+def suggested_local_files(downloads=None):
+    if downloads is None:
+        rc,value=run(['xdg-user-dir','DOWNLOAD'])
+        path=P(value) if rc==0 and value else None
+        downloads=path if path and path.is_absolute() and path.is_dir() and path!=P.home() else P.home()/'Downloads'
+    root=P(downloads)
+    if not root.is_dir(): return [],False
+    def similar(p):
+        name=re.sub(r'[^a-z0-9]','',p.stem.casefold() if p.is_file() else p.name.casefold())
+        return name.startswith(('gta6','gtavi','grandtheftauto6','grandtheftautovi'))
+    try:
+        roots=[p for p in sorted(root.iterdir(),key=lambda p:p.name.casefold()) if not p.is_symlink() and similar(p) and (p.is_dir() or p.suffix.lower() in ('.pkg','.zar'))]
+        return search_local(roots)
+    except (OSError,ValueError,RuntimeError):
+        return [],False
 
 def emulator_path(value):
     def valid(p):
@@ -155,7 +193,7 @@ def pending_plan(data, game, emulator, gamescope_enabled, which=shutil.which):
     if 'gamescope' in keys and package_action(data.get('os'),'gamescope',which): packages['gamescope']='gamescope'
     return [(key,packages.get(key)) for key in keys]
 
-VERSION='1.2.0-alpha'
+VERSION='1.3.0-alpha'
 CFG=P(os.environ.get('XDG_CONFIG_HOME',str(P.home()/'.config')))/'bc250-beach-setup'/'settings.json'
 def load_settings():
     try:
@@ -247,11 +285,25 @@ def terminal(run_all=False):
             print(tr('Não foi encontrado um executável válido e único. Selecione o arquivo diretamente.','No unique valid executable found. Select the file directly.')); return False
         s['emulator']=exe; return save()
     def set_game():
-        print(tr('Caminho atual: ','Current path: ')+str(s.get('path','')))
-        raw=input(tr('Caminho dos arquivos locais (Enter mantém): ','Local files path (Enter keeps): ')).strip() or str(s.get('path',''))
+        current=str(s.get('path',''))
+        print(tr('Caminho atual: ','Current path: ')+current)
+        if inspect(current)['status']=='warn':
+            print(tr('Procurando arquivos locais em Downloads…','Searching local files in Downloads…'))
+            found,limited=suggested_local_files()
+            if limited: print(tr('Limite de busca atingido; informe outro caminho se necessário.','Search limit reached; enter another path if needed.'))
+            if found:
+                for i,item in enumerate(found,1): print(str(i)+') ['+item['kind'].upper()+'] '+item['path'])
+                selected=input(tr('Número para selecionar, ou Enter para informar outro caminho: ','Number to select, or Enter to enter another path: ')).strip()
+                if selected.isdigit() and 1<=int(selected)<=len(found):
+                    result=found[int(selected)-1]
+                    s['path']=result['path']
+                    print(tr('Formato reconhecido: ','Recognized format: ')+result['kind'])
+                    print(tr('Formato não comprova compatibilidade ou integridade.','Format does not prove compatibility or integrity.'))
+                    return save()
+        raw=input(tr('Caminho dos arquivos locais (Enter mantém): ','Local files path (Enter keeps): ')).strip() or current
         result=inspect(raw)
         if result['kind']=='multiple':
-            for i,item in enumerate(result['candidates'],1): print(str(i)+') '+item['path'])
+            for i,item in enumerate(result['candidates'],1): print(str(i)+') ['+item['kind'].upper()+'] '+item['path'])
             value=input(tr('Número (Enter cancela): ','Number (Enter cancels): ')).strip()
             if not value.isdigit() or not 1<=int(value)<=len(result['candidates']): return False
             result=result['candidates'][int(value)-1]
