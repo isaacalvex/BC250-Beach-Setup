@@ -32,7 +32,7 @@ The interactive batch mode checks the distribution and architecture, lists missi
 
 1. Detect distribution, kernel, AMD GPU, memory and Vulkan readiness; report missing components and unsupported configurations.
 2. Select a locally installed executable, automatically filling a unique detected path.
-3. Select local files; recognize extracted folders, PKG and ZAR by structure or extension only.
+3. Reuse a saved local path or suggest candidates from GTA 6 / GTA VI named folders in the user's Downloads directory, including nested directories. Recognize extracted folders, PKG and ZAR by structure or extension only. Select the desired candidate or enter another path manually. The search is bounded, does not follow directory symlinks, and does not download or inspect archive contents.
 4. Configure optional Gamescope settings.
 5. Create a separate desktop shortcut for the local executable.
 
