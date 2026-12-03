@@ -155,7 +155,7 @@ def pending_plan(data, game, emulator, gamescope_enabled, which=shutil.which):
     if 'gamescope' in keys and package_action(data.get('os'),'gamescope',which): packages['gamescope']='gamescope'
     return [(key,packages.get(key)) for key in keys]
 
-VERSION='1.1.0-alpha'
+VERSION='1.2.0-alpha'
 CFG=P(os.environ.get('XDG_CONFIG_HOME',str(P.home()/'.config')))/'bc250-beach-setup'/'settings.json'
 def load_settings():
     try:
@@ -179,7 +179,7 @@ def terminal_package(osname, key, which=shutil.which):
     if osname=='Bazzite' and which('rpm-ostree'):
         return [which('sudo'),which('rpm-ostree'),'install','--idempotent',pkg]
     return None
-def terminal():
+def terminal(run_all=False):
     s=load_settings()
     if s.get('lang') not in ('pt','en'): s['lang']='pt'
     color=sys.stdout.isatty() and os.environ.get('TERM') not in ('dumb',None) and 'NO_COLOR' not in os.environ
@@ -261,14 +261,15 @@ def terminal():
         print(tr('Formato reconhecido: ','Recognized format: ')+result['kind'])
         print(tr('O formato não comprova compatibilidade ou integridade.','Format does not prove compatibility or integrity.'))
         return save()
-    def set_gamescope():
+    def set_gamescope(enabled=None):
         print(tr('Gamescope é opcional.','Gamescope is optional.'))
-        enabled=confirm(tr('Ativar Gamescope?','Enable Gamescope?'))
+        if enabled is None: enabled=confirm(tr('Ativar Gamescope?','Enable Gamescope?'))
         if not enabled:
             s['gamescope']=False; return save()
         if not shutil.which('gamescope') and not install_component('gamescope',distro()): return False
-        res=input(tr('Resolução [1920x1080]: ','Resolution [1920x1080]: ')).strip() or '1920x1080'
-        hz=input(tr('Frequência [60]: ','Refresh [60]: ')).strip() or '60'
+        default_res=str(s.get('resolution','1920x1080')); default_hz=str(s.get('refresh','60'))
+        res=input(tr('Resolução','Resolution')+' ['+default_res+']: ').strip() or default_res
+        hz=input(tr('Frequência','Refresh')+' ['+default_hz+']: ').strip() or default_hz
         full=confirm(tr('Tela cheia?','Fullscreen?'))
         try: gamescope_args(True,res,hz,full)
         except ValueError as e: print(str(e)); return False
@@ -314,6 +315,66 @@ def terminal():
                 print(tr('Correção não confirmada. Revise antes de repetir.','Repair not confirmed. Review before retrying.'))
                 break
         print('\n'+tr('Estado após a revisão:','Status after review:')); show(check())
+    def all_setup():
+        heading(tr('Executar tudo','Run all'))
+        if os.geteuid()==0 or distro()=='Unsupported' or platform.machine().lower() not in ('x86_64','amd64'):
+            print(tr('Use um usuário normal em CachyOS ou Bazzite x86-64. Nenhuma alteração realizada.','Use a normal user on x86-64 CachyOS or Bazzite. No changes made.')); return False
+        osname=distro()
+        print(tr('Sistema: ','System: ')+osname+' | '+platform.release())
+        print(paint('[1/6] '+tr('Verificação inicial','Initial checks'),96))
+        d=check(); show(d)
+        want_gs=confirm(tr('Incluir Gamescope (opcional) no setup completo?','Include optional Gamescope in full setup?'))
+        checks=[('vulkan','vulkaninfo','vulkan-tools')]
+        if want_gs: checks.append(('gamescope','gamescope','gamescope'))
+        missing=[(key,pkg) for key,exe,pkg in checks if not shutil.which(exe)]
+        print(paint('\n[2/6] '+tr('Dependências','Dependencies'),96))
+        if missing:
+            for key,pkg in missing: print(' + '+pkg)
+            first=terminal_package(osname,missing[0][0])
+            if not first:
+                print(tr('Gerenciador de pacotes ou sudo indisponível.','Package manager or sudo unavailable.')); return False
+            cmd=first[:-1]+[pkg for _,pkg in missing]
+            print(shlex.join(cmd))
+            if not confirm(tr('Instalar todos os pacotes listados, sem atualizar o sistema inteiro?','Install all listed packages without a full system upgrade?')): return False
+            try: rc=subprocess.run(cmd,check=False).returncode
+            except OSError as exc: print(str(exc)); return False
+            if rc:
+                print(paint(tr('Instalação falhou ou foi cancelada. Confira a saída acima e execute novamente.','Installation failed or was cancelled. Review output and rerun.'),31)); return False
+            absent=[exe for key,exe,pkg in checks if not shutil.which(exe)]
+            if absent:
+                print(paint(tr('Dependências ainda indisponíveis: ','Dependencies still unavailable: ')+', '.join(absent),33))
+                if osname=='Bazzite': print(tr('A implantação pode exigir reinicialização. Depois, execute [A] novamente.','The deployment may require reboot. Then run [A] again.'))
+                return False
+        else: print(paint(tr('Dependências selecionadas já disponíveis.','Selected dependencies already available.'),32))
+        failures=[]
+        print(paint('\n[3/6] '+tr('Executável local','Local executable'),96))
+        if not local_exe() and not set_emulator(): failures.append(tr('Executável local','Local executable'))
+        elif local_exe(): print(local_exe())
+        print(paint('\n[4/6] '+tr('Arquivos locais','Local files'),96))
+        if inspect(str(s.get('path','')))['status']=='warn':
+            if not set_game(): failures.append(tr('Arquivos locais','Local files'))
+        else: print(str(s.get('path','')))
+        print(paint('\n[5/6] '+tr('Perfil de execução','Launch profile'),96))
+        if want_gs:
+            if not set_gamescope(True): failures.append('Gamescope')
+        else:
+            s['gamescope']=False
+            if not save(): failures.append(tr('Preferências','Preferences'))
+        print(paint('\n[6/6] '+tr('Verificação final','Final verification'),96))
+        final=check(); show(final)
+        for row in final['rows']:
+            if row['status']=='warn':
+                text=name(row['key'])
+                if text not in failures: failures.append(text)
+        if failures:
+            print(paint(tr('Pendências restantes: ','Remaining checks: ')+', '.join(failures),33))
+            print(tr('Revise os itens indicados. Kernel, boot e memória não são modificados automaticamente.','Review listed checks. Kernel, boot and memory are not changed automatically.'))
+        else:
+            print(paint(tr('Verificações concluídas; compatibilidade não comprovada.','Checks completed; compatibility is not established.'),32))
+        if local_exe() and confirm(tr('Criar atalho do executável local?','Create local executable shortcut?')):
+            if not shortcut(): failures.append(tr('Atalho','Shortcut'))
+        return not failures
+    if run_all: return all_setup()
     while True:
         heading(tr('Preparação de software e arquivos locais','Software and local file preparation'))
         info=read('/etc/os-release')
@@ -321,6 +382,7 @@ def terminal():
         print(tr('Sistema: ','System: ')+ver+' | '+platform.release())
         print('\n'+paint(tr('CONFIGURAÇÃO','SETUP'),36))
         actions={'1':(tr('Iniciar configuração guiada','Start guided setup'),guided),'2':(tr('Verificar requisitos','Check requirements'),lambda:show(check())),'3':(tr('Resolver dependências pendentes','Repair missing dependencies'),repairs),'4':(tr('Configurar executável local','Configure local executable'),set_emulator),'5':(tr('Selecionar arquivos locais','Select local files'),set_game),'6':(tr('Configurar Gamescope','Configure Gamescope'),set_gamescope),'7':(tr('Criar atalho do emulador','Create emulator shortcut'),shortcut)}
+        print(paint(' [A] ',96)+tr('Executar tudo — instalar dependências e configurar','Run all — install dependencies and configure'))
         for k,(text,fn) in actions.items(): print(paint(' ['+k+'] ',36)+text)
         print('\n'+paint(tr('FERRAMENTAS','TOOLS'),36))
         print(' [D] '+tr('Diagnóstico detalhado','Detailed diagnostics'))
@@ -330,7 +392,8 @@ def terminal():
         if choice=='q': return
         if choice=='l': s['lang']='en' if s['lang']=='pt' else 'pt'; save(); continue
         try:
-            if choice=='d': show(check(),advanced=True)
+            if choice=='a': all_setup()
+            elif choice=='d': show(check(),advanced=True)
             elif choice in actions: actions[choice][1]()
             else: print(tr('Opção inválida.','Invalid option.'))
         except (OSError,ValueError,RuntimeError) as e: print(paint(str(e),31))
@@ -338,6 +401,7 @@ def terminal():
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--scan',action='store_true')
+    parser.add_argument('--all',action='store_true',help='Run guided batch setup interactively')
     parser.add_argument('--open-emulator',action='store_true')
     parser.add_argument('--version',action='version',version=VERSION)
     a=parser.parse_args()
@@ -345,5 +409,8 @@ if __name__=='__main__':
     elif a.open_emulator: open_emulator()
     elif not sys.stdin.isatty(): parser.error('Open the setup in an interactive terminal.')
     else:
-        try: terminal()
-        except (KeyboardInterrupt,EOFError): print('\nExit.')
+        try:
+            result=terminal(a.all)
+            if a.all and not result: sys.exit(1)
+        except (KeyboardInterrupt,EOFError):
+            print('\nExit.'); sys.exit(130)
