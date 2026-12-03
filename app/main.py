@@ -291,17 +291,29 @@ def desktop():
     headings=frame(head); headings.pack(side='left',fill='x',expand=True)
     title=label(headings,size=19,bold=True); title.pack(anchor='w')
     subtitle=label(headings,size=9,color=MUTED); subtitle.pack(anchor='w',pady=(4,0))
-    refresh=button(head,'',lambda:start_scan()); refresh.pack(side='right',anchor='n')
-    resolve_btn=button(head,'',lambda:resolve_pending(),True); resolve_btn.pack(side='right',anchor='n',padx=8)
+    toolbar=frame(main); toolbar.pack(fill='x',pady=(14,0))
+    refresh=button(toolbar,'',lambda:start_scan()); refresh.pack(side='right')
+    resolve_btn=button(toolbar,'',lambda:resolve_pending(),True); resolve_btn.pack(side='right',padx=(0,8))
     cards=frame(main); cards.pack(fill='x',pady=(24,14))
-    card_titles=[]; card_values=[]; card_notes=[]
+    card_titles=[]; card_values=[]; card_notes=[]; card_shells=[]
     for i in range(4):
         cards.columnconfigure(i,weight=1,uniform='cards')
         shell_card,card=surface(cards)
+        card_shells.append(shell_card)
         shell_card.grid(row=0,column=i,sticky='nsew',padx=(0 if i==0 else 6,0 if i==3 else 6))
         a=label(card,size=9,color=MUTED,bg=PANEL,bold=True); a.pack(fill='x',padx=3,pady=(8,5)); card_titles.append(a)
         b=label(card,'—',14,TEXT,PANEL,True); b.pack(fill='x',padx=3); card_values.append(b)
         c=label(card,size=9,color=MUTED,bg=PANEL); c.pack(fill='x',padx=3,pady=(5,8)); card_notes.append(c)
+    card_columns=4
+    def reflow_cards(event):
+        nonlocal card_columns
+        cols=2 if event.width<680 else 4
+        if cols==card_columns: return
+        card_columns=cols
+        for i in range(4): cards.columnconfigure(i,weight=1 if i<cols else 0,uniform='cards' if i<cols else '')
+        for i,w in enumerate(card_shells):
+            w.grid(row=i//cols,column=i%cols,sticky='nsew',padx=(0 if i%cols==0 else 6,0 if i%cols==cols-1 else 6),pady=(0,6) if cols==2 else 0)
+    cards.bind('<Configure>',reflow_cards)
     statusbar=frame(main); statusbar.pack(fill='x',pady=(0,14))
     status_text=label(statusbar,size=10,color=MUTED); status_text.pack(side='left',pady=6)
     progress=tk.Canvas(statusbar,width=150,height=8,bg=BG,highlightthickness=0); progress.pack(side='right',padx=12)
