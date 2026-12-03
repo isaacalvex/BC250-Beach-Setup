@@ -28,4 +28,14 @@ class Tests(unittest.TestCase):
             p=Path(tmp)/'game'; (p/'sce_sys').mkdir(parents=True)
             (p/'eboot.bin').touch(); (p/'sce_sys/param.json').touch()
             self.assertEqual(main.inspect(tmp)['kind'],'extracted')
+    def test_scan_hardware_contract(self):
+        from unittest.mock import patch
+        hw={'cores':6,'threads':12,'cu':40}
+        with patch.object(main,'topology',return_value=hw), patch.object(main,'run',return_value=(1,'')):
+            data=main.scan()
+        self.assertEqual(data['hardware'],hw)
+        rows={r['key']:r for r in data['rows']}
+        self.assertEqual(rows['gpu_cu']['value'],'40')
+        self.assertEqual(rows['cpu_cores']['value'],'6')
+        self.assertEqual(rows['cpu_threads']['value'],'12')
 if __name__=='__main__': unittest.main()
