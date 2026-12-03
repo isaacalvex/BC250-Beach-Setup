@@ -1,25 +1,45 @@
 #!/usr/bin/env bash
 set -euo pipefail
-command -v python3 >/dev/null || { echo "Python 3 is required"; exit 1; }
-command -v curl >/dev/null || { echo "curl is required"; exit 1; }
+if (( EUID == 0 )); then echo "Run as your normal desktop user, not root."; exit 1; fi
 . /etc/os-release
-case "${ID:-} ${NAME:-}" in *cachyos*|*CachyOS*|*bazzite*|*Bazzite*) ;; *) echo "Unsupported distribution"; exit 1;; esac
-if ! /usr/bin/python3 -c "import tkinter" >/dev/null 2>&1; then
-  echo "Tkinter missing. Installing the distribution-specific dependency..."
-  case "${ID:-} ${NAME:-}" in
-    *bazzite*|*Bazzite*)
-      sudo rpm-ostree install --idempotent python3-tkinter
-      if ! /usr/bin/python3 -c "import tkinter" >/dev/null 2>&1; then
-        echo "Reboot to activate the new deployment, then run this installer again."
-        exit 0
-      fi
+case "${ID:-} ${NAME:-}" in
+  *bazzite*|*Bazzite*) distro=bazzite ;;
+  *cachyos*|*CachyOS*) distro=cachyos ;;
+  *) echo "Unsupported distribution"; exit 1 ;;
+esac
+echo "BC250 Beach Setup | dependency bootstrap | $distro"
+python_ok() { /usr/bin/python3 -c 'import sys; assert sys.version_info >= (3, 9); import tkinter, _tkinter; tkinter.Tcl()' >/dev/null 2>&1; }
+if ! python_ok || ! command -v curl >/dev/null; then
+  echo "Python, Tcl/Tk or curl missing or broken. Checking system packages..."
+  case "$distro" in
+    cachyos)
+      echo "A full system upgrade with dependency reinstall avoids incompatible shared libraries."
+      sudo pacman -Syu python tk tcl curl
       ;;
-    *cachyos*|*CachyOS*)
-      sudo pacman -S --needed tk
+    bazzite)
+      packages=()
+      for pkg in python3 python3-tkinter curl; do
+        rpm -q "$pkg" >/dev/null 2>&1 || packages+=("$pkg")
+      done
+      if (( ${#packages[@]} )); then
+        sudo rpm-ostree install --idempotent "${packages[@]}"
+        echo "Reboot into the new deployment and rerun this installer."
+        exit 0
+      else
+        echo "Dependencies are registered but Python/Tk is not functional. Check rpm-ostree status and system updates."
+        /usr/bin/python3 -c 'import tkinter; tkinter.Tcl()' || true
+        exit 1
+      fi
       ;;
   esac
 fi
-/usr/bin/python3 -c "import tkinter" || { echo "Tkinter is still unavailable."; exit 1; }
+if ! python_ok; then
+  echo "Python/Tk verification failed after dependency installation."
+  /usr/bin/python3 -c 'import tkinter; tkinter.Tcl()' || true
+  exit 1
+fi
+command -v curl >/dev/null || { echo "curl unavailable"; exit 1; }
+echo "Python and Tcl/Tk verified."
 base=https://raw.githubusercontent.com/isaacalvex/BC250-Beach-Setup/main
 dest="$HOME/.local/share/bc250-beach-setup"
 mkdir -p "$dest" "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.config/systemd/user"
