@@ -13,8 +13,23 @@ if ! python_ok || ! command -v curl >/dev/null; then
   echo "Python, Tcl/Tk or curl missing or broken. Checking system packages..."
   case "$distro" in
     cachyos)
-      echo "A full system upgrade with dependency reinstall avoids incompatible shared libraries."
-      sudo pacman -Syu python tk tcl curl
+      packages=()
+      if ! /usr/bin/python3 -c 'import sys; assert sys.version_info >= (3, 9)' >/dev/null 2>&1; then
+        packages+=(python)
+      fi
+      if ! python_ok; then
+        packages+=(tk tcl)
+      fi
+      if ! command -v curl >/dev/null; then packages+=(curl); fi
+      if (( ${#packages[@]} )); then
+        echo "Installing or repairing only: ${packages[*]}"
+        echo "No system upgrade or repository refresh will be performed."
+        if ! sudo pacman -S "${packages[@]}"; then
+          echo "Dependency installation failed. Your package databases or installed versions may be incompatible."
+          echo "No automatic system upgrade will be attempted."
+          exit 1
+        fi
+      fi
       ;;
     bazzite)
       packages=()
