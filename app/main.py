@@ -360,7 +360,9 @@ def terminal(run_all=False):
         else:
             s['gamescope']=False
             if not save(): failures.append(tr('Preferências','Preferences'))
-        print(paint('\n[6/6] '+tr('Verificação final','Final verification'),96))
+        print(paint('\n[6/6] '+tr('Atalho e verificação final','Shortcut and final verification'),96))
+        if local_exe() and confirm(tr('Criar atalho do executável local?','Create local executable shortcut?')):
+            if not shortcut(): failures.append(tr('Atalho','Shortcut'))
         final=check(); show(final)
         for row in final['rows']:
             if row['status']=='warn':
@@ -371,8 +373,6 @@ def terminal(run_all=False):
             print(tr('Revise os itens indicados. Kernel, boot e memória não são modificados automaticamente.','Review listed checks. Kernel, boot and memory are not changed automatically.'))
         else:
             print(paint(tr('Verificações concluídas; compatibilidade não comprovada.','Checks completed; compatibility is not established.'),32))
-        if local_exe() and confirm(tr('Criar atalho do executável local?','Create local executable shortcut?')):
-            if not shortcut(): failures.append(tr('Atalho','Shortcut'))
         return not failures
     if run_all: return all_setup()
     while True:
