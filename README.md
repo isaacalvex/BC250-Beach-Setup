@@ -5,7 +5,7 @@ A native Linux desktop readiness and diagnostic application for AMD BC-250 on **
 
 ![Redesigned desktop interface preview](assets/preview.svg)
 
-*Illustrative reconstruction of an earlier dashboard layout; not a live screenshot. Version 0.6 redesigns the native interface with rounded controls, softer panels, system typography, responsive hardware cards and guided navigation.*
+*Illustrative reconstruction of an earlier dashboard layout; not a live screenshot. The current dashboard uses rounded requirement tiles with color-coded states and guided navigation.*
 
 ## Install (alpha)
 
@@ -26,10 +26,10 @@ The same command installs or updates the application. Existing application files
 - Physical CPU core and logical thread counts; GPU CU count when unambiguously reported by the driver.
 - Numbered setup steps with Previous/Next navigation; Diagnostics and Settings are separate utilities at the bottom.
 - Correction buttons for pending checks, plus a batch resolution dialog with per-item progress, read-only output, and system-managed authentication.
-- On CachyOS, batch repair can install missing Vulkan tools and optional Gamescope using the existing package databases, after user approval. Other checks remain manual where a validated automatic action is unavailable. Bazzite batch repair currently reports manual actions. A graphical Polkit authentication agent is required for batch package installation. No passwords are captured.
+- Individual and batch repairs can install missing Vulkan tools and optional Gamescope through Pacman on CachyOS or rpm-ostree on Bazzite, after approval. Bazzite may require a reboot, and package availability must be confirmed by the package manager. A graphical Polkit agent is required. No passwords are captured. Kernel, boot, memory and hardware changes remain manual; no full system upgrade is forced.
 - Automatically populate and persist an unambiguously detected local emulator executable; preserve explicit paths.
 - Separate local emulator and game paths, optional Gamescope resolution/refresh/fullscreen preferences, and a separate emulator desktop shortcut.
-- Compact hardware summary, flat requirements list with clear Ready/Pending/Info labels, rounded action buttons and collapsible operation log.
+- Rounded requirements tiles with red pending states, green ready states, neutral informational checks, and individual correction or review actions.
 - Native folder and file picker.
 
 ## Limitations
