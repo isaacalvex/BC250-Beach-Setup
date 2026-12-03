@@ -32,7 +32,7 @@ The interactive batch mode checks the distribution and architecture, lists missi
 
 1. Detect distribution, kernel, AMD GPU, memory and Vulkan readiness; report missing components and unsupported configurations.
 2. Select a locally installed executable, automatically filling a unique detected path.
-3. Browse local files manually in a paginated terminal directory browser. Start in Downloads (or the saved selection's parent), enter subdirectories, choose a folder or PKG/ZAR file, and confirm. No recursive discovery is run during the interactive requirements check.
+3. Select local files using a native KDialog or Zenity chooser when available, or a paginated terminal browser. Start in Downloads (or the saved selection's parent), enter subdirectories, choose a folder or PKG/ZAR file, and confirm. No recursive discovery is run during the interactive requirements check.
 4. Configure optional Gamescope settings.
 5. Create a separate desktop shortcut for the local executable.
 
@@ -60,4 +60,4 @@ bash -n install.sh uninstall.sh
 
 ### Selecting local files
 
-Menu option `[5]` and the `[A]` workflow open the manual directory browser. Choose a numbered directory or file; `[S]` selects the current folder, `[..]` moves up, `[D]` opens Downloads, `[H]` opens Home, `[N]` and `[P]` switch pages, `[M]` accepts a typed path, `[0]` keeps a valid saved selection, and `[V]` returns. The selected path and detected format are stored in Beach Setup preferences only; emulator-internal configuration is not modified. File names and structures do not establish game identity, integrity or compatibility.
+Menu option `[5]` and the `[A]` workflow offer the native folder or PKG/ZAR file dialog. KDialog is preferred on KDE Plasma; Zenity is preferred on GTK desktops. These optional tools are used if installed, without adding a mandatory dependency. Headless sessions and `[T]` use the terminal directory browser. Choose a numbered directory or file; `[S]` selects the current folder, `[..]` moves up, `[D]` opens Downloads, `[H]` opens Home, `[N]` and `[P]` switch pages, `[M]` accepts a typed path, `[0]` keeps a valid saved selection, and `[V]` returns. The selected path and detected format are stored in Beach Setup preferences only; emulator-internal configuration is not modified. File names and structures do not establish game identity, integrity or compatibility.
