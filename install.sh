@@ -116,21 +116,77 @@ if command -v systemctl >/dev/null; then systemctl --user daemon-reload 2>/dev/n
 
 replace_file "$tmp/main.py" "$dest/main.py" 644
 replace_file "$tmp/launcher" "$HOME/.local/bin/bc250-beach-setup" 755
-desktop="$HOME/.local/share/applications/bc250-beach-setup.desktop"
-replace_file "$tmp/shortcut.desktop" "$desktop" 644
-
-# Update the configured desktop and any existing shortcuts from previous
-# installations in the standard English or Portuguese desktop directories.
+# Locate the actual XDG desktop and menu locations, including renamed shortcuts.
 d=""
 if command -v xdg-user-dir >/dev/null; then d=$(xdg-user-dir DESKTOP || true); fi
-if [[ -z "$d" ]]; then d="$HOME/Desktop"; fi
-for folder in "$d" "$HOME/Desktop" "$HOME/Área de Trabalho"; do
-  [[ -n "$folder" && "$folder" != "$HOME" && -d "$folder" ]] || continue
-  shortcut="$folder/bc250-beach-setup.desktop"
-  if [[ "$folder" == "$d" || -e "$shortcut" || -L "$shortcut" ]]; then
-    replace_file "$tmp/shortcut.desktop" "$shortcut" 755
-  fi
-done
+/usr/bin/python3 - "$tmp/shortcut.desktop" "$d" <<'PY'
+import configparser, os, pathlib, re, sys, tempfile
+home = pathlib.Path.home()
+source = pathlib.Path(sys.argv[1]).read_bytes()
+canonical = "bc250-beach-setup.desktop"
+data_home = pathlib.Path(os.environ.get("XDG_DATA_HOME", str(home / ".local/share")))
+config_home = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", str(home / ".config")))
+desktop = pathlib.Path(sys.argv[2]) if sys.argv[2] else None
+if desktop is None:
+    try:
+        for line in (config_home / "user-dirs.dirs").read_text().splitlines():
+            match = re.fullmatch(r'XDG_DESKTOP_DIR="([^"]+)"', line.strip())
+            if match:
+                desktop = pathlib.Path(match.group(1).replace("$HOME", str(home)))
+                break
+    except OSError:
+        pass
+desktop = desktop or home / "Desktop"
+def belongs(path):
+    if path.name == canonical:
+        return True
+    try:
+        cp = configparser.ConfigParser(interpolation=None, strict=False)
+        cp.optionxform = str
+        cp.read_string(path.read_text(encoding="utf-8"))
+        entry = cp["Desktop Entry"]
+        names = [v for k, v in entry.items() if k == "Name" or k.startswith("Name[")]
+        if any(re.sub(r'[^a-z0-9]', '', n.casefold()) == "bc250beachsetup" for n in names):
+            return True
+        return any("bc250-beach-setup" in entry.get(key, "").casefold() for key in ("Exec", "TryExec"))
+    except (OSError, UnicodeError, KeyError, configparser.Error):
+        return False
+def replace(path, mode):
+    fd, tmp = tempfile.mkstemp(prefix=".bc250-update-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(source)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    print("Shortcut updated:", path)
+def update_folder(folder, mode, create=False):
+    if not folder.is_dir():
+        if not create:
+            return
+        folder.mkdir(parents=True, exist_ok=True)
+    matches = [p for p in folder.glob("*.desktop") if belongs(p) and not p.is_dir()]
+    for path in matches:
+        replace(path, mode)
+    if create and not matches:
+        replace(folder / canonical, mode)
+menu = data_home / "applications"
+update_folder(menu, 0o644, True)
+old_menu = home / ".local/share/applications"
+if old_menu != menu:
+    update_folder(old_menu, 0o644)
+seen = set()
+for folder in (desktop, home / "Desktop", home / "Área de Trabalho", home / "Área de trabalho"):
+    if not folder.is_absolute() or folder == home or not folder.is_dir():
+        continue
+    resolved = folder.resolve()
+    if resolved == home.resolve() or resolved in seen:
+        continue
+    seen.add(resolved)
+    update_folder(folder, 0o755, folder == desktop)
+PY
 
 if command -v update-desktop-database >/dev/null; then
   update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
