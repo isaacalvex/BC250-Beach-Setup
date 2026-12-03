@@ -12,4 +12,20 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/'game.zar'; p.touch()
             self.assertEqual(main.inspect(str(p))['status'],'info')
+    def test_pkg(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/'GAME.PKG'; p.touch()
+            self.assertEqual(main.inspect(str(p))['kind'],'pkg')
+            self.assertEqual(main.inspect(tmp)['kind'],'pkg')
+    def test_multiple(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp); (p/'a.zar').touch(); (p/'b.pkg').touch()
+            result=main.inspect(tmp)
+            self.assertEqual(result['kind'],'multiple')
+            self.assertEqual(len(result['candidates']),2)
+    def test_nested_extracted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/'game'; (p/'sce_sys').mkdir(parents=True)
+            (p/'eboot.bin').touch(); (p/'sce_sys/param.json').touch()
+            self.assertEqual(main.inspect(tmp)['kind'],'extracted')
 if __name__=='__main__': unittest.main()
