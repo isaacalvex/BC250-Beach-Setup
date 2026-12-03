@@ -5,7 +5,7 @@ A native Linux desktop readiness and diagnostic application for AMD BC-250 on **
 
 ## Install (alpha)
 
-Review [install.sh](install.sh) before running. Requires Python 3, Tkinter, curl and a graphical user session. Run as your normal user, not root.
+Review [install.sh](install.sh) before running. Requires Python 3, curl and a graphical user session. The installer checks for Tkinter and offers installation through the distribution package manager (sudo authentication required). On Bazzite, package layering may require a reboot and rerunning the installer. Run as your normal user, not root.
 
 ```bash
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/isaacalvex/BC250-Beach-Setup/main/install.sh)"
