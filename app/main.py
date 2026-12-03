@@ -194,6 +194,7 @@ def desktop():
     label(brand,'BEACH SETUP',12,TEXT,SIDE,True).pack(anchor='w')
     label(brand,'DESKTOP  /  ALPHA',8,MUTED,SIDE).pack(anchor='w',pady=(9,0))
     nav=frame(side,SIDE); nav.pack(fill='x',padx=12)
+    setup_label=label(nav,size=9,color=MUTED,bg=SIDE,bold=True); setup_label.pack(anchor='w',padx=12,pady=(0,8))
     main=frame(shell); main.pack(side='left',fill='both',expand=True,padx=24,pady=20)
     head=frame(main); head.pack(fill='x')
     headings=frame(head); headings.pack(side='left',fill='x',expand=True)
@@ -239,19 +240,34 @@ def desktop():
         update_footer()
     toggle_btn=button(footer,'',toggle); toggle_btn.pack(side='left')
     footnote=label(footer,size=9,color=MUTED); footnote.pack(side='right')
+    next_btn=button(footer,'',lambda:move_step(1),True)
+    prev_btn=button(footer,'',lambda:move_step(-1))
     def update_footer():
         toggle_btn.configure(text=('▾  ' if expanded else '▸  ')+tr('Terminal de operações','Operation log'))
         footnote.configure(text=tr('Diagnóstico experimental • local','Experimental diagnostics • local'))
     state={'page':'setup','data':None,'game':inspect(path.get()),'busy':False,'error':None}
     jobs=queue.Queue()
-    pages=[('setup','01','Preparação','Overview'),('hardware','02','Hardware','Hardware'),('emulator','03','Emulador','Emulator'),('files','04','Arquivos','Files'),('diag','05','Diagnóstico','Diagnostics'),('settings','06','Ajustes','Settings')]
+    steps=[('setup','01','Preparação','Overview'),('hardware','02','Hardware','Hardware'),('emulator','03','Emulador','Emulator'),('files','04','Arquivos','Files')]
+    utilities=[('diag','','Diagnóstico','Diagnostics'),('settings','','Ajustes','Settings')]
+    pages=steps+utilities
     nav_buttons={}
     def switch(page):
         state['page']=page; render(); canvas.yview_moveto(0)
-    for key,num,pt,en in pages:
+    def move_step(delta):
+        keys=[s[0] for s in steps]
+        if state['page'] in keys:
+            i=keys.index(state['page'])+delta
+            if 0<=i<len(keys): switch(keys[i])
+    for key,num,pt,en in steps:
         b=button(nav,'',lambda k=key:switch(k),bg=SIDE)
-        b.configure(anchor='w',padx=12,pady=13); b.pack(fill='x',pady=3); nav_buttons[key]=b
-    bottom=frame(side,SIDE); bottom.pack(side='bottom',fill='x',padx=20,pady=20)
+        b.configure(anchor='w',padx=12,pady=11); b.pack(fill='x',pady=2); nav_buttons[key]=b
+    bottom=frame(side,SIDE); bottom.pack(side='bottom',fill='x',padx=14,pady=16)
+    frame(bottom,BORDER,height=1).pack(fill='x',pady=(0,10))
+    utility_label=label(bottom,size=9,color=MUTED,bg=SIDE,bold=True); utility_label.pack(anchor='w',padx=8,pady=(0,4))
+    for key,num,pt,en in utilities:
+        b=button(bottom,'',lambda k=key:switch(k),bg=SIDE)
+        b.configure(anchor='w',padx=8,pady=9); b.pack(fill='x',pady=2); nav_buttons[key]=b
+    frame(bottom,BORDER,height=1).pack(fill='x',pady=10)
     label(bottom,'PT / EN',9,MUTED,SIDE,True).pack(anchor='w')
     def change_lang():
         lang.set('en' if lang.get()=='pt' else 'pt'); save(); render()
@@ -357,7 +373,18 @@ def desktop():
         p=state['page']; d=state['data']; rows=d['rows'] if d else []; h=d.get('hardware',{}) if d else {}; g=state['game']
         for key,num,pt,en in pages:
             active=p==key
-            nav_buttons[key].configure(text=num+'    '+tr(pt,en),bg=DARK if active else SIDE,fg=ACCENT if active else MUTED)
+            nav_buttons[key].configure(text=(num+'    ' if num else '    ')+tr(pt,en),bg=DARK if active else SIDE,fg=ACCENT if active else MUTED)
+        setup_label.configure(text=tr('ETAPAS DE SETUP','SETUP STEPS'))
+        utility_label.configure(text=tr('FERRAMENTAS','UTILITIES'))
+        next_btn.pack_forget(); prev_btn.pack_forget(); footnote.pack_forget()
+        keys=[s[0] for s in steps]
+        if p in keys:
+            i=keys.index(p)
+            if i<len(keys)-1:
+                next_btn.configure(text=tr('Próxima etapa →','Next step →')); next_btn.pack(side='right')
+            if i>0:
+                prev_btn.configure(text=tr('← Anterior','← Previous')); prev_btn.pack(side='right',padx=6)
+        else: footnote.pack(side='right')
         lang_btn.configure(text='Português' if lang.get()=='pt' else 'English')
         page_titles={'setup':('Visão geral','Overview'),'hardware':('Hardware','Hardware'),'emulator':('Emulador','Emulator'),'files':('Arquivos','Files'),'diag':('Diagnóstico','Diagnostics'),'settings':('Preferências','Preferences')}
         title.configure(text=tr(*page_titles[p]))
