@@ -61,3 +61,9 @@ bash -n install.sh uninstall.sh
 ### Selecting local files
 
 Menu option `[5]` and the `[A]` workflow offer the native folder or PKG/ZAR file dialog. KDialog is preferred on KDE Plasma; Zenity is preferred on GTK desktops. These optional tools are used if installed, without adding a mandatory dependency. Headless sessions and `[T]` use the terminal directory browser. Choose a numbered directory or file; `[S]` selects the current folder, `[..]` moves up, `[D]` opens Downloads, `[H]` opens Home, `[N]` and `[P]` switch pages, `[M]` accepts a typed path, `[0]` keeps a valid saved selection, and `[V]` returns. The selected path and detected format are stored in Beach Setup preferences only; emulator-internal configuration is not modified. File names and structures do not establish game identity, integrity or compatibility.
+
+## Update checks
+
+Menu `[U]` queries public release metadata for the MastaG kernel and emulator package repositories, compares installed Pacman versions with published x86_64 package versions via `vercmp`, and reports configured repository servers and package ownership. These checks do not establish cryptographic provenance. On Bazzite it reports the booted deployment and the upstream Kyty release tag separately; the Arch packages and the upstream release are not interchangeable. No automatic kernel or emulator replacement is performed. The MastaG documentation calls for coordinated system upgrades and includes permissive signature settings; this utility does not change repository trust or perform partial upgrades.
+
+Reference sources: [MastaG kernel](https://github.com/MastaG/linux-cachyos-bc250), [MastaG emulator packages](https://github.com/MastaG/bc250-emulators), [upstream Kyty](https://github.com/superkeka/KytyPS5-Native).
