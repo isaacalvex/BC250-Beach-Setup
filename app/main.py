@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import argparse, json, os, platform, shutil, subprocess, pathlib, re
+import argparse, json, os, platform, shutil, subprocess, pathlib, re, tempfile
 P=pathlib.Path
 ROOT=P(__file__).resolve().parent
 def read(path):
@@ -99,9 +99,60 @@ def inspect(path):
     except (OSError,ValueError,RuntimeError):
         return result('warn','unknown','unreadable')
 
+def emulator_path(value):
+    if value:
+        p=P(value).expanduser()
+        if p.is_dir():
+            candidates=[x for x in p.iterdir() if x.is_file() and os.access(x,os.X_OK) and ('kyty' in x.name.casefold() or x.suffix.casefold()=='.appimage')]
+            return str(candidates[0].resolve()) if len(candidates)==1 else ''
+        return str(p.resolve()) if p.is_file() and os.access(p,os.X_OK) else ''
+    return shutil.which('kytyps5-native') or ''
+
+def gamescope_args(enabled, resolution, refresh, fullscreen):
+    if not enabled: return []
+    width,height=map(int,resolution.split('x'))
+    hz=int(refresh)
+    if not (320<=width<=7680 and 240<=height<=4320 and 20<=hz<=360):
+        raise ValueError('Invalid Gamescope settings')
+    executable=shutil.which('gamescope')
+    if not executable: raise ValueError('Gamescope not installed')
+    return [executable,'-W',str(width),'-H',str(height),'-r',str(hz)]+(['-f'] if fullscreen else [])+['--']
+
+def desktop_dir():
+    rc,out=run(['xdg-user-dir','DESKTOP'])
+    if rc==0 and out and P(out).is_absolute() and P(out).is_dir() and P(out).resolve()!=P.home().resolve(): return P(out)
+    for name in ('Desktop','Área de Trabalho','Área de trabalho'):
+        p=P.home()/name
+        if p.is_dir(): return p
+    raise ValueError('Desktop directory not found')
+
+def emulator_shortcut(config_path):
+    target=desktop_dir()/'bc250-local-emulator.desktop'
+    launcher=P.home()/'.local/bin/bc250-beach-setup'
+    if not launcher.is_file(): raise ValueError('Application launcher not installed')
+    if any(ch in str(launcher) for ch in ('\n','\r','"','\\','%','$','\x60')):
+        raise ValueError('Unsupported launcher path')
+    data='[Desktop Entry]\nType=Application\nName=BC250 Local Emulator\nExec="'+str(launcher)+'" --open-emulator\nIcon=applications-games\nTerminal=false\nCategories=Game;\n'
+    fd,tmp=tempfile.mkstemp(dir=target.parent,prefix='.bc250-emulator-')
+    try:
+        with os.fdopen(fd,'w') as stream: stream.write(data)
+        os.chmod(tmp,0o755); os.replace(tmp,target)
+    finally:
+        if os.path.exists(tmp): os.unlink(tmp)
+    return str(target)
+
+def open_emulator():
+    cfg=P(os.environ.get('XDG_CONFIG_HOME',str(P.home()/'.config')))/'bc250-beach-setup'/'settings.json'
+    settings=json.loads(cfg.read_text())
+    exe=emulator_path(settings.get('emulator',''))
+    if not exe: raise SystemExit('Configured executable is unavailable')
+    args=gamescope_args(settings.get('gamescope',False),settings.get('resolution','1920x1080'),settings.get('refresh','60'),settings.get('fullscreen',False))
+    os.chdir(str(P(exe).parent))
+    os.execv(args[0] if args else exe,args+[exe])
+
 def desktop():
     import tkinter as tk
-    from tkinter import ttk, filedialog
+    from tkinter import ttk, filedialog, messagebox
     import threading, queue
     root=tk.Tk()
     root.title('BC250 Beach Setup')
@@ -120,11 +171,16 @@ def desktop():
     if not isinstance(saved,dict): saved={}
     lang=tk.StringVar(value=saved.get('lang') if saved.get('lang') in ('pt','en') else 'pt')
     path=tk.StringVar(value=str(saved.get('path','')))
+    emu_path=tk.StringVar(value=str(saved.get('emulator','')))
+    gs=tk.BooleanVar(value=bool(saved.get('gamescope',False)))
+    resolution=tk.StringVar(value=str(saved.get('resolution','1920x1080')))
+    hz=tk.StringVar(value=str(saved.get('refresh','60')))
+    fullscreen=tk.BooleanVar(value=bool(saved.get('fullscreen',False)))
     def tr(pt,en): return pt if lang.get()=='pt' else en
     def save():
         try:
             cfg.parent.mkdir(parents=True,exist_ok=True)
-            cfg.write_text(json.dumps({'lang':lang.get(),'path':path.get()}))
+            cfg.write_text(json.dumps({'lang':lang.get(),'path':path.get(),'emulator':emu_path.get(),'gamescope':gs.get(),'resolution':resolution.get(),'refresh':hz.get(),'fullscreen':fullscreen.get()}))
         except OSError: pass
     def frame(parent,bg=BG,**kw): return tk.Frame(parent,bg=bg,**kw)
     def label(parent,text='',size=11,color=TEXT,bg=BG,bold=False,**kw):
@@ -232,7 +288,7 @@ def desktop():
     def message(text):
         box=frame(content,PANEL,highlightbackground=BORDER,highlightthickness=1); box.pack(fill='x',pady=4)
         label(box,text,10,MUTED,PANEL,wraplength=max(360,canvas.winfo_width()-44),justify='left').pack(fill='x',padx=14,pady=14)
-    def row(name,status,value,action=None):
+    def row(name,status,value,action=None,action_label=None):
         box=frame(content,PANEL,highlightbackground=BORDER,highlightthickness=1); box.pack(fill='x',pady=3)
         colors={'ok':GREEN,'warn':AMBER,'info':MUTED}
         color=colors.get(status,MUTED)
@@ -241,12 +297,61 @@ def desktop():
         label(words,name,11,TEXT,PANEL,True).pack(fill='x')
         val=str(value).replace('\n',' | ')
         label(words,val[:180]+('…' if len(val)>180 else ''),9,MUTED,PANEL,wraplength=max(260,canvas.winfo_width()-240),justify='left').pack(fill='x',pady=(3,0))
-        if action: button(box,tr('Configurar','Configure'),action,bg=BORDER).pack(side='right',padx=(0,12),pady=8)
+        if action: button(box,action_label or tr('Configurar','Configure'),action,bg=BORDER).pack(side='right',padx=(0,12),pady=8)
         else:
             tag={'ok':'OK','warn':tr('ATENÇÃO','CHECK'),'info':'INFO'}.get(status,'INFO')
             label(box,tag,9,color,PANEL,True).pack(side='right',padx=14)
+    def fix(key):
+        if key in ('emulator','gamescope'): switch('files'); return
+        if key=='vulkan' and not shutil.which('vulkaninfo'):
+            if distro()=='CachyOS':
+                if not messagebox.askyesno(tr('Instalar dependência','Install dependency'),tr('Instalar somente vulkan-tools pelo Pacman? Não será feita atualização geral.','Install only vulkan-tools through Pacman? No full upgrade.')): return
+                terminal=shutil.which('konsole')
+                if terminal:
+                    subprocess.Popen([terminal,'-e','sudo','pacman','-S','vulkan-tools'])
+                    messagebox.showinfo('BC250',tr('Após concluir no terminal, clique em Analisar sistema.','After the terminal completes, scan again.'))
+                    return
+        details={
+            'vram':tr('Verifique a configuração de memória no utilitário oficial da placa. Não será alterada automaticamente.','Review memory configuration in the official board utility. No automatic change.'),
+            'gtt':tr('Verifique a configuração GTT do sistema. Alterações de kernel não são automáticas.','Review system GTT configuration. Kernel changes are not automatic.'),
+            'gpu':tr('Verifique se a GPU AMD é reconhecida pelo sistema.','Check whether the AMD GPU is recognized by the system.'),
+            'helper':tr('O serviço não está ativo. Consulte o fornecedor do serviço e confira os logs.','Service is not active. Consult its provider and review logs.'),
+            'vulkan':tr('Verifique o driver Vulkan e os pacotes da distribuição.','Review Vulkan driver and distribution packages.'),
+            'os':tr('Use uma distribuição suportada.','Use a supported distribution.')}
+        messagebox.showinfo(tr('Orientação de correção','Correction guidance'),details.get(key,tr('Revise o diagnóstico. Nenhuma alteração automática disponível.','Review diagnostics. No automatic change available.')))
     def show_rows(items):
-        for r in items: row(tr(*names.get(r['key'],(r['key'],r['key']))),r['status'],r['value'])
+        for r in items:
+            key=r['key']; value=r['value']; status=r['status']
+            if key=='emulator':
+                exe=emulator_path(emu_path.get())
+                if exe: value=exe; status='ok'
+            row(tr(*names.get(key,(key,key))),status,value,(lambda k=key:fix(k)) if status=='warn' else None,tr('Corrigir','Fix'))
+    def pick_emulator(folder=False):
+        p=filedialog.askdirectory(parent=root) if folder else filedialog.askopenfilename(parent=root)
+        if p: emu_path.set(p); save(); render()
+    def save_launch():
+        try:
+            if gs.get(): gamescope_args(True,resolution.get(),hz.get(),fullscreen.get())
+            save()
+            log(tr('Preferências salvas.','Preferences saved.'))
+            render()
+        except ValueError as e: messagebox.showerror('BC250',str(e))
+    def create_shortcut():
+        try:
+            if not emulator_path(emu_path.get()): raise ValueError(tr('Selecione um executável válido.','Select a valid executable.'))
+            if gs.get(): gamescope_args(True,resolution.get(),hz.get(),fullscreen.get())
+            save()
+            location=emulator_shortcut(cfg)
+            messagebox.showinfo('BC250',tr('Atalho criado: ','Shortcut created: ')+location)
+        except (OSError,ValueError) as e: messagebox.showerror('BC250',str(e))
+    def install_gamescope():
+        if shutil.which('gamescope'):
+            messagebox.showinfo('Gamescope',tr('Já instalado.','Already installed.')); return
+        if distro()=='CachyOS' and shutil.which('konsole'):
+            if messagebox.askyesno('Gamescope',tr('Instalar apenas Gamescope?','Install only Gamescope?')):
+                subprocess.Popen([shutil.which('konsole'),'-e','sudo','pacman','-S','gamescope'])
+        else: messagebox.showinfo('Gamescope',tr('Use o gerenciador de pacotes da distribuição. Nenhuma alteração automática foi feita.','Use the distribution package manager. No automatic change was made.'))
+
     def render():
         for w in content.winfo_children(): w.destroy()
         p=state['page']; d=state['data']; rows=d['rows'] if d else []; h=d.get('hardware',{}) if d else {}; g=state['game']
@@ -281,7 +386,28 @@ def desktop():
             show_rows([r for r in rows if r['key'] in ('emulator','helper')])
             message(tr('Compatibilidade do jogo não confirmada.','Game compatibility is not established.'))
         elif p=='files':
-            section('Localização dos arquivos','File location')
+            section('Localização do emulador','Emulator location')
+            ep=frame(content,PANEL); ep.pack(fill='x',pady=4)
+            entry=tk.Entry(ep,textvariable=emu_path,bg=BG,fg=TEXT,insertbackground=TEXT,relief='flat',font=(FONT,11)); entry.pack(fill='x',padx=14,pady=14,ipady=9)
+            eb=frame(ep,PANEL); eb.pack(fill='x',padx=14,pady=(0,14))
+            button(eb,tr('Executável / AppImage','Executable / AppImage'),lambda:pick_emulator(),True).pack(side='left',padx=(0,6))
+            button(eb,tr('Escolher pasta','Browse folder'),lambda:pick_emulator(True)).pack(side='left',padx=6)
+            button(eb,tr('Salvar','Save'),lambda:(save(),render())).pack(side='left',padx=6)
+            exe=emulator_path(emu_path.get())
+            row(tr('Executável detectado','Detected executable'),'ok' if exe else 'warn',exe or tr('Selecione o executável local','Select local executable'),lambda:pick_emulator(),tr('Corrigir','Fix'))
+            section('Gamescope · perfil de janela','Gamescope · window profile')
+            row('Gamescope','ok' if shutil.which('gamescope') else 'warn',shutil.which('gamescope') or tr('Não encontrado','Not found'),install_gamescope if not shutil.which('gamescope') else None,tr('Corrigir','Fix'))
+            gb=frame(content,PANEL); gb.pack(fill='x',pady=4)
+            for text,var in [(tr('Usar Gamescope','Use Gamescope'),gs),(tr('Tela cheia','Fullscreen'),fullscreen)]:
+                tk.Checkbutton(gb,text=text,variable=var,bg=PANEL,fg=TEXT,selectcolor=BG,activebackground=PANEL,activeforeground=TEXT).pack(anchor='w',padx=12,pady=4)
+            fields=frame(gb,PANEL); fields.pack(fill='x',padx=12,pady=8)
+            label(fields,tr('Resolução','Resolution'),10,bg=PANEL).pack(side='left',padx=(0,6))
+            ttk.Combobox(fields,textvariable=resolution,values=('1280x720','1600x900','1920x1080','2560x1440','3840x2160'),state='readonly',width=13).pack(side='left')
+            label(fields,'Hz',10,bg=PANEL).pack(side='left',padx=8)
+            ttk.Combobox(fields,textvariable=hz,values=('30','40','45','60','90','120','144'),state='readonly',width=6).pack(side='left')
+            button(gb,tr('Salvar perfil','Save profile'),save_launch,True).pack(anchor='w',padx=12,pady=8)
+            button(gb,tr('Criar atalho do emulador','Create emulator shortcut'),create_shortcut).pack(anchor='w',padx=12,pady=(0,12))
+            section('Localização do jogo','Game location')
             box=frame(content,PANEL); box.pack(fill='x',pady=4)
             ent=tk.Entry(box,textvariable=path,bg=BG,fg=TEXT,insertbackground=TEXT,relief='flat',font=(FONT,11)); ent.pack(fill='x',padx=14,pady=14,ipady=9)
             ent.bind('<Return>',lambda e:check_path())
@@ -304,6 +430,7 @@ def desktop():
             message(tr('Idioma e caminho ficam salvos localmente. Nenhuma atualização geral do sistema é iniciada pelo painel.','Language and path are stored locally. The dashboard does not start a full system upgrade.'))
     root.after(100,poll); render(); start_scan(); root.mainloop()
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(); parser.add_argument('--scan',action='store_true'); a=parser.parse_args()
+    parser=argparse.ArgumentParser(); parser.add_argument('--scan',action='store_true'); parser.add_argument('--open-emulator',action='store_true'); a=parser.parse_args()
     if a.scan: print(json.dumps(scan(),indent=2))
+    elif a.open_emulator: open_emulator()
     else: desktop()
