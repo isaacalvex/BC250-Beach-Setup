@@ -62,9 +62,12 @@ def classify_local(p):
         return file_result('info',p.suffix.lower()[1:],'archive_present',p)
     return None
 
-def search_local(roots, max_matches=100):
+def search_local(roots, max_matches=100, accept=None):
     # Traverse every accessible nested directory; never follow directory symlinks.
     matches={}; incomplete=False
+    def add(item):
+        if item and (accept is None or accept(item['path'])):
+            matches[item['path']]=item
     def on_error(exc):
         nonlocal incomplete
         incomplete=True
@@ -72,7 +75,7 @@ def search_local(roots, max_matches=100):
         if root.is_symlink(): continue
         if root.is_file():
             found=classify_local(root)
-            if found: matches[str(root)]=found
+            add(found)
             continue
         if not root.is_dir(): continue
         for folder, dirs, files in os.walk(root,followlinks=False,onerror=on_error):
@@ -82,11 +85,11 @@ def search_local(roots, max_matches=100):
                 # Only inspect directory structure when a candidate boot file exists.
                 if any(n.casefold()=='eboot.bin' for n in files):
                     found=classify_local(p)
-                    if found: matches[str(p)]=found
+                    add(found)
                 for filename in sorted(files,key=str.casefold):
                     q=p/filename
                     if q.suffix.lower() in ('.pkg','.zar') and not q.is_symlink() and q.is_file():
-                        matches[str(q)]=file_result('info',q.suffix.lower()[1:],'archive_present',q)
+                        add(file_result('info',q.suffix.lower()[1:],'archive_present',q))
             except OSError:
                 incomplete=True
             if len(matches)>=max_matches:
@@ -117,13 +120,18 @@ def download_roots():
             roots.append(p.resolve())
     return roots
 
+def gta_candidate(path):
+    # Name-based discovery only; the title of an archive is not verified.
+    for part in P(path).parts:
+        normalized=re.sub(r'[^a-z0-9]','',part.casefold())
+        if re.match(r'^(?:gta|grandtheftauto)(?:6(?![0-9])|vi(?!ce|i|v))',normalized):
+            return True
+    return False
+
 def suggested_local_files(downloads=None):
     roots=[P(downloads)] if downloads is not None else download_roots()
-    matches,incomplete=search_local(roots)
-    def similar(p):
-        return any(re.sub(r'[^a-z0-9]','',part.casefold()).startswith(('gta6','gtavi','grandtheftauto6','grandtheftautovi')) for part in P(p).parts)
-    # Recognized project directories first; other local files are only suggestions.
-    matches.sort(key=lambda item:(not similar(item['path']),item['kind']!='extracted',item['path'].casefold()))
+    matches,incomplete=search_local(roots,accept=gta_candidate)
+    matches.sort(key=lambda item:(item['kind']!='extracted',item['path'].casefold()))
     return matches,incomplete
 
 def emulator_path(value):
@@ -208,7 +216,7 @@ def pending_plan(data, game, emulator, gamescope_enabled, which=shutil.which):
     if 'gamescope' in keys and package_action(data.get('os'),'gamescope',which): packages['gamescope']='gamescope'
     return [(key,packages.get(key)) for key in keys]
 
-VERSION='1.5.0-alpha'
+VERSION='1.6.0-alpha'
 CFG=P(os.environ.get('XDG_CONFIG_HOME',str(P.home()/'.config')))/'bc250-beach-setup'/'settings.json'
 def load_settings():
     try:
@@ -260,7 +268,8 @@ def terminal(run_all=False):
         exe=local_exe()
         for row in d['rows']:
             if row['key']=='emulator': row.update(status='ok' if exe else 'warn',value=exe or 'Not detected')
-        g=inspect(str(s.get('path','')))
+        current=str(s.get('path',''))
+        g=inspect(current) if gta_candidate(current) or s.get('manual_game_confirmed')==current and current else file_result('warn','none','selection_required')
         if g['status']=='warn':
             found,incomplete=suggested_local_files()
             if found:
@@ -311,13 +320,17 @@ def terminal(run_all=False):
         current=str(s.get('path',''))
         def describe(item):
             return tr(*{'extracted':('PASTA EXTRAÍDA','EXTRACTED FOLDER'),'extracted_candidate':('PASTA — NÃO VALIDADA','FOLDER — UNVERIFIED'),'pkg':('PKG','PKG'),'zar':('ZAR','ZAR')}.get(item['kind'],(item['kind'],item['kind'])))
-        def select(item):
+        def select(item,manual=False):
             try: verified=classify_local(P(item['path']))
             except OSError: verified=None
             if not verified:
                 print(tr('O caminho não está mais disponível. Atualize a busca.','The path is no longer available. Refresh the search.')); return False
+            if not gta_candidate(verified['path']) and not manual:
+                print(tr('O caminho não corresponde ao filtro GTA VI.','Path does not match GTA VI filter.')); return False
+            if not gta_candidate(verified['path']) and s.get('manual_game_confirmed')!=verified['path']:
+                if not confirm(tr('Nome não relacionado a GTA VI. Confirmar seleção manual?','Name does not match GTA VI. Confirm manual selection?')): return False
             previous=dict(s)
-            s.update(path=verified['path'],game_kind=verified['kind'])
+            s.update(path=verified['path'],game_kind=verified['kind'],manual_game_confirmed=verified['path'] if not gta_candidate(verified['path']) else '')
             if not save():
                 s.clear(); s.update(previous); return False
             print(paint(tr('Selecionado: ','Selected: ')+describe(verified),32))
@@ -330,7 +343,7 @@ def terminal(run_all=False):
             print(tr('Atual: ','Current: ')+(current or tr('Nenhum','None')))
             print(tr('Procurando em Downloads e subpastas…','Searching Downloads and subdirectories…'))
             found,limited=suggested_local_files()
-            try: saved=classify_local(P(current)) if current else None
+            try: saved=classify_local(P(current)) if current and (gta_candidate(current) or s.get('manual_game_confirmed')==current) else None
             except OSError: saved=None
             if saved and not any(item['path']==saved['path'] for item in found):
                 found.insert(0,saved)
@@ -349,8 +362,10 @@ def terminal(run_all=False):
             choice=input(tr('Escolha o número ou opção: ','Choose a number or option: ')).strip().lower()
             if choice=='v': return bool(saved)
             if choice=='r': continue
-            if choice=='0' and saved: return select(saved)
-            if choice.isdigit() and 1<=int(choice)<=len(found): return select(found[int(choice)-1])
+            if choice=='0' and saved: return select(saved,manual=s.get('manual_game_confirmed')==saved['path'])
+            if choice.isdigit() and 1<=int(choice)<=len(found):
+                item=found[int(choice)-1]
+                return select(item,manual=s.get('manual_game_confirmed')==item['path'])
             if choice=='m':
                 raw=input(tr('Caminho local: ','Local path: ')).strip()
                 if not raw: continue
@@ -363,7 +378,7 @@ def terminal(run_all=False):
                     result=result['candidates'][int(n)-1]
                 if result['status']=='warn':
                     print(tr('Caminho não reconhecido: ','Unrecognized path: ')+result['value']); continue
-                return select(result)
+                return select(result,manual=True)
             print(tr('Opção inválida.','Invalid option.'))
     def set_gamescope(enabled=None):
         print(tr('Gamescope é opcional.','Gamescope is optional.'))
