@@ -134,6 +134,37 @@ def suggested_local_files(downloads=None):
     matches.sort(key=lambda item:(item['kind']!='extracted',item['path'].casefold()))
     return matches,incomplete
 
+def graphical_picker(folder, directory=True, title='Select local path'):
+    """Return (selected/cancelled/unavailable, path), without invoking a shell."""
+    if not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
+        return 'unavailable',''
+    desktop=(os.environ.get('XDG_CURRENT_DESKTOP','')+' '+os.environ.get('DESKTOP_SESSION','')).casefold()
+    kde='kde' in desktop or 'plasma' in desktop
+    gnome=any(x in desktop for x in ('gnome','gtk','xfce','cinnamon','mate'))
+    tools=('zenity','kdialog') if gnome and not kde else ('kdialog','zenity')
+    for tool in tools:
+        exe=shutil.which(tool)
+        if not exe: continue
+        if tool=='kdialog':
+            args=[exe,'--title',title,'--getexistingdirectory' if directory else '--getopenfilename',str(folder)]
+            if not directory: args.append('*.pkg *.PKG *.zar *.ZAR')
+        else:
+            args=[exe,'--file-selection','--title='+title,'--filename='+str(folder).rstrip('/')+'/']
+            if directory: args.append('--directory')
+            else: args.append('--file-filter=PKG / ZAR | *.pkg *.PKG *.zar *.ZAR')
+        try:
+            result=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,check=False)
+        except OSError:
+            continue
+        path=result.stdout.rstrip('\r\n')
+        if result.returncode==0 and path: return 'selected',path
+        if result.returncode==1 and not result.stderr.strip(): return 'cancelled',''
+        if result.returncode==1:
+            # Desktop toolkits may emit warnings even when the user cancels.
+            # Do not open another dialog automatically after a cancellation.
+            return 'cancelled',''
+    return 'unavailable',''
+
 def emulator_path(value):
     def valid(p):
         return p.is_file() and os.access(p,os.X_OK)
@@ -216,7 +247,7 @@ def pending_plan(data, game, emulator, gamescope_enabled, which=shutil.which):
     if 'gamescope' in keys and package_action(data.get('os'),'gamescope',which): packages['gamescope']='gamescope'
     return [(key,packages.get(key)) for key in keys]
 
-VERSION='1.7.0-alpha'
+VERSION='1.8.0-alpha'
 CFG=P(os.environ.get('XDG_CONFIG_HOME',str(P.home()/'.config')))/'bc250-beach-setup'/'settings.json'
 def load_settings():
     try:
@@ -335,6 +366,33 @@ def terminal(run_all=False):
             print(paint(tr('Localização salva.','Location saved.'),32))
             print(tr('Formato identificado; compatibilidade não comprovada.','Format identified; compatibility not established.'))
             return True
+        # Prefer the desktop's native chooser; keep the existing terminal
+        # browser available for headless sessions and users who prefer it.
+        graphical=bool(os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')) and any(shutil.which(t) for t in ('kdialog','zenity'))
+        while graphical:
+            print('\n'+paint(tr('SELECIONAR ARQUIVOS LOCAIS','SELECT LOCAL FILES'),96))
+            print(tr('Atual: ','Current: ')+(current or tr('Nenhuma seleção','No selection')))
+            print(' [1] '+tr('Abrir janela para selecionar pasta','Open folder chooser'))
+            print(' [2] '+tr('Abrir janela para selecionar arquivo PKG ou ZAR','Open PKG or ZAR file chooser'))
+            print(' [T] '+tr('Navegar pelo terminal','Browse in terminal'))
+            if saved: print(' [0] '+tr('Manter seleção salva','Keep saved selection'))
+            print(' [V] '+tr('Voltar ao menu','Back to menu'))
+            choice=input(tr('Opção [1]: ','Choice [1]: ')).strip().lower() or '1'
+            if choice=='v': return bool(saved)
+            if choice=='0' and saved: return True
+            if choice=='t': break
+            if choice not in ('1','2'):
+                print(tr('Opção inválida.','Invalid option.')); continue
+            status,path=graphical_picker(folder,choice=='1',tr('Selecionar pasta local','Select local folder') if choice=='1' else tr('Selecionar arquivo local','Select local file'))
+            if status=='unavailable':
+                print(tr('Seletor gráfico indisponível. Usando navegador do terminal.','Graphical chooser unavailable. Using terminal browser.')); break
+            if status=='cancelled':
+                print(tr('Seleção cancelada; caminho anterior preservado.','Selection cancelled; previous path preserved.')); continue
+            p=P(path).expanduser()
+            try:
+                folder=p if p.is_dir() else p.parent
+                if select(p): return True
+            except (OSError,RuntimeError) as e: print(str(e))
         while True:
             print('\n'+paint(tr('NAVEGAR POR PASTAS','BROWSE FOLDERS'),96))
             print(tr('Pasta: ','Folder: ')+str(folder))
