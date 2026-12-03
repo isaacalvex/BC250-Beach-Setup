@@ -52,7 +52,7 @@ if ! python_ok; then
 fi
 command -v curl >/dev/null || { echo "curl unavailable"; exit 1; }
 echo "Python verified."
-app_ref=42c07580c717ae0965625039833794715150da4c
+app_ref=9ba6d21181903a1a77cada2e0ba9c0afdbfd2fb0
 base="https://raw.githubusercontent.com/isaacalvex/BC250-Beach-Setup/$app_ref"
 echo "Downloading application revision $app_ref"
 dest="$HOME/.local/share/bc250-beach-setup"
@@ -64,7 +64,7 @@ for f in main.py; do curl --fail --silent --show-error --location "$base/app/$f"
 import hashlib, pathlib, sys
 data = pathlib.Path(sys.argv[1]).read_bytes()
 actual = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\x00" + data).hexdigest()
-if actual != "e20737ea6841ce4b1643f02cea822e9d60efa9f2":
+if actual != "efd3820d0e196e405812deae8e6a467f8708e26f":
     raise SystemExit("Downloaded source does not match the expected revision.")
 PY
 /usr/bin/python3 -m py_compile "$tmp/main.py"
@@ -83,7 +83,7 @@ cat > "$tmp/shortcut.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=BC250 Beach Setup
-Comment=AMD BC-250 terminal setup (1.5.0-alpha)
+Comment=AMD BC-250 terminal setup (1.6.0-alpha)
 X-BC250-Beach-Setup-Revision=$app_ref
 Exec="$HOME/.local/bin/bc250-beach-setup"
 Icon=utilities-terminal
