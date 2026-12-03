@@ -27,8 +27,9 @@ The same command installs or updates the application. Existing application files
 - Numbered setup steps with Previous/Next navigation; Diagnostics and Settings are separate utilities at the bottom.
 - Correction buttons for pending checks, plus a batch resolution dialog with per-item progress, read-only output, and system-managed authentication.
 - On CachyOS, batch repair can install missing Vulkan tools and optional Gamescope using the existing package databases, after user approval. Other checks remain manual where a validated automatic action is unavailable. Bazzite batch repair currently reports manual actions. A graphical Polkit authentication agent is required for batch package installation. No passwords are captured.
+- Automatically populate and persist an unambiguously detected local emulator executable; preserve explicit paths.
 - Separate local emulator and game paths, optional Gamescope resolution/refresh/fullscreen preferences, and a separate emulator desktop shortcut.
-- Responsive hardware cards, rounded controls and surfaces, system typography, scrollable checklist and collapsible operation log.
+- Compact hardware summary, flat requirements list with clear Ready/Pending/Info labels, rounded action buttons and collapsible operation log.
 - Native folder and file picker.
 
 ## Limitations
