@@ -64,7 +64,11 @@ def scan():
     exe=shutil.which('kytyps5-native')
     images=list((P.home()/'Applications').glob('*Kyty*.AppImage'))
     add('emulator','ok' if exe or images else 'warn',exe or ', '.join(map(str,images)) or 'Not detected')
-    return {'os':osname,'rows':rows}
+    hw=topology()
+    add('cpu_cores','info',str(hw['cores']) if hw['cores'] is not None else 'Unknown')
+    add('cpu_threads','info',str(hw['threads']) if hw['threads'] is not None else 'Unknown')
+    add('gpu_cu','ok' if hw['cu']==40 else 'info',str(hw['cu']) if hw['cu'] is not None else 'Unknown')
+    return {'os':osname,'rows':rows,'hardware':hw}
 def inspect(path):
     def result(status, kind, value, p=None, candidates=None):
         return {'status':status,'kind':kind,'value':value,'path':str(p) if p else '', 'candidates':candidates or []}
@@ -119,6 +123,7 @@ def desktop():
     config=P(os.environ.get('XDG_CONFIG_HOME',str(P.home()/'.config')))/'bc250-beach-setup'/'settings.json'
     try: saved=json.loads(config.read_text())
     except (OSError,ValueError): saved={}
+    if not isinstance(saved,dict): saved={}
     if saved.get('lang') in ('pt','en'): lang.set(saved['lang'])
     path=tk.StringVar(value=str(saved.get('path','')))
     def tr(pt,en): return pt if lang.get()=='pt' else en
