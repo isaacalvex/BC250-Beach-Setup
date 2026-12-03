@@ -420,18 +420,19 @@ def desktop():
                 summary.configure(text=tr('Autorize a instalação na janela segura do sistema.','Authorize installation in the secure system dialog.'))
                 append(tr('Aguardando autenticação do sistema. A senha não é capturada pelo aplicativo.','Waiting for system authentication. The app does not capture the password.'))
             def work():
-                rc=0
-                if packages:
-                    try:
-                        cmd=[shutil.which('pkexec'),'--disable-internal-agent',shutil.which('pacman'),'-S','--needed','--noconfirm']+packages
-                        if not cmd[0] or not cmd[2]: raise OSError('Package manager unavailable')
-                        proc=subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors='replace',bufsize=1)
-                        for line in proc.stdout: events.put(('log',line.rstrip()))
-                        rc=proc.wait()
-                    except OSError as exc:
-                        rc=1; events.put(('log',str(exc)))
-                    events.put(('log','Package manager exit code: '+str(rc)))
                 for i,(key,pkg) in enumerate(plan):
+                    events.put(('current',(i,key,pkg)))
+                    rc=1
+                    if pkg:
+                        try:
+                            cmd=[shutil.which('pkexec'),'--disable-internal-agent',shutil.which('pacman'),'-S','--needed','--noconfirm',pkg]
+                            if not cmd[0] or not cmd[2]: raise OSError('Package manager unavailable')
+                            proc=subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors='replace',bufsize=1)
+                            for line in proc.stdout: events.put(('log',line.rstrip()))
+                            rc=proc.wait()
+                        except OSError as exc:
+                            events.put(('log',str(exc)))
+                        events.put(('log',pkg+' — exit code: '+str(rc)))
                     verified=bool(pkg and rc==0 and shutil.which('vulkaninfo' if key=='vulkan' else 'gamescope'))
                     events.put(('step',(i,key,pkg,verified)))
                 try: events.put(('result',scan()))
@@ -450,6 +451,10 @@ def desktop():
                 while True:
                     kind,value=events.get_nowait()
                     if kind=='log': append(value)
+                    elif kind=='current':
+                        i,key,pkg=value
+                        summary.configure(text=(tr('Autorizando / instalando: ','Authorizing / installing: ')+pkg) if pkg else tr('Revisando: ','Reviewing: ')+name(key))
+                        listbox.delete(i); listbox.insert(i,name(key)+'  —  '+tr('Em andamento','In progress'))
                     elif kind=='step':
                         i,key,pkg,verified=value
                         status=tr('Dependência disponível','Dependency available') if verified else tr('Ainda pendente','Still pending')
