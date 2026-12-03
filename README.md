@@ -2,7 +2,9 @@
 
 A local Linux readiness and diagnostic dashboard for AMD BC-250 on **CachyOS** and **Bazzite**.
 
-![Conceptual dashboard preview](assets/preview.svg)
+![Current dashboard layout with example diagnostic data](assets/preview.svg)
+
+*Preview reconstructed from the current interface; diagnostic values are illustrative, not a live hardware capture.*
 
 ## Install (alpha)
 
@@ -19,7 +21,7 @@ The installer creates a user-level systemd service, application menu entry and a
 - Automatic distribution detection and distribution-specific documentation links.
 - English and Portuguese interface selection.
 - Local checks for kernel, AMD GPU, VRAM, GTT, Vulkan, TTM, zswap, swap, helper service and emulator.
-- Folder structure and ZAR file presence checks.
+- Game directory selection with extracted folder, ZAR and PKG recognition, including multiple-item selection.
 - Local kernel log viewer.
 
 ## Limitations
