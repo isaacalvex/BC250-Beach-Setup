@@ -210,6 +210,15 @@ def open_emulator():
     os.chdir(str(P(exe).parent))
     os.execv(args[0] if args else exe,args+[exe])
 
+def package_action(osname, key, which=shutil.which):
+    package={'vulkan':'vulkan-tools','gamescope':'gamescope'}.get(key)
+    if not package or not which('pkexec'): return None
+    if osname=='CachyOS' and which('pacman'):
+        return [which('pkexec'),'--disable-internal-agent',which('pacman'),'-S','--needed','--noconfirm',package]
+    if osname=='Bazzite' and which('rpm-ostree'):
+        return [which('pkexec'),'--disable-internal-agent',which('rpm-ostree'),'install','--idempotent',package]
+    return None
+
 def pending_plan(data, game, emulator, gamescope_enabled, which=shutil.which):
     rows={r['key']:r for r in data.get('rows',[])}
     keys=[k for k,r in rows.items() if r['status']=='warn' and k!='emulator']
@@ -217,9 +226,8 @@ def pending_plan(data, game, emulator, gamescope_enabled, which=shutil.which):
     if game.get('status')=='warn': keys.append('game')
     if gamescope_enabled and not which('gamescope'): keys.append('gamescope')
     packages={}
-    if data.get('os')=='CachyOS' and which('pkexec') and which('pacman'):
-        if 'vulkan' in keys and not which('vulkaninfo'): packages['vulkan']='vulkan-tools'
-        if 'gamescope' in keys: packages['gamescope']='gamescope'
+    if 'vulkan' in keys and not which('vulkaninfo') and package_action(data.get('os'),'vulkan',which): packages['vulkan']='vulkan-tools'
+    if 'gamescope' in keys and package_action(data.get('os'),'gamescope',which): packages['gamescope']='gamescope'
     return [(key,packages.get(key)) for key in keys]
 
 def desktop():
@@ -495,15 +503,10 @@ def desktop():
         frame(box,BORDER,height=1).grid(row=1,column=0,columnspan=4,sticky='ew')
     def fix(key):
         if key in ('emulator','game'): switch('files'); return
-        if key=='gamescope': install_gamescope(); return
-        if key=='vulkan' and not shutil.which('vulkaninfo'):
-            if distro()=='CachyOS':
-                if not messagebox.askyesno(tr('Instalar dependência','Install dependency'),tr('Instalar somente vulkan-tools pelo Pacman? Não será feita atualização geral.','Install only vulkan-tools through Pacman? No full upgrade.')): return
-                terminal=shutil.which('konsole')
-                if terminal:
-                    subprocess.Popen([terminal,'-e','sudo','pacman','-S','vulkan-tools'])
-                    messagebox.showinfo('BC250',tr('Após concluir no terminal, clique em Analisar sistema.','After the terminal completes, scan again.'))
-                    return
+        if key in ('vulkan','gamescope'):
+            if key=='gamescope': gs.set(True); save()
+            if state['data'] and (key=='gamescope' or not shutil.which('vulkaninfo')) and package_action(state['data']['os'],key):
+                resolve_pending(only=key); return
         details={
             'kernel':tr('CachyOS: confira o kernel BC250 compatível e o gerenciador de boot no projeto MastaG. Bazzite: use uma imagem compatível com a distribuição. A revisão não altera a entrada de boot automaticamente.','CachyOS: review the compatible BC250 kernel and boot manager with MastaG. Bazzite: use a compatible distribution image. No automatic boot changes.'),
             'vram':tr('Verifique a configuração de memória no utilitário oficial da placa. Não será alterada automaticamente.','Review memory configuration in the official board utility. No automatic change.'),
@@ -511,6 +514,7 @@ def desktop():
             'gpu':tr('Verifique se a GPU AMD é reconhecida pelo sistema.','Check whether the AMD GPU is recognized by the system.'),
             'helper':tr('O serviço não está ativo. Consulte o fornecedor do serviço e confira os logs.','Service is not active. Consult its provider and review logs.'),
             'vulkan':tr('Verifique o driver Vulkan e os pacotes da distribuição.','Review Vulkan driver and distribution packages.'),
+            'gamescope':tr('Não há uma ação automática compatível disponível neste sistema.','No compatible automatic action is available on this system.'),
             'os':tr('Use uma distribuição suportada.','Use a supported distribution.')}
         messagebox.showinfo(tr('Orientação de correção','Correction guidance'),details.get(key,tr('Revise o diagnóstico. Nenhuma alteração automática disponível.','Review diagnostics. No automatic change available.')))
     def show_rows(items):
@@ -541,14 +545,13 @@ def desktop():
     def install_gamescope():
         if shutil.which('gamescope'):
             messagebox.showinfo('Gamescope',tr('Já instalado.','Already installed.')); return
-        if distro()=='CachyOS' and shutil.which('konsole'):
-            if messagebox.askyesno('Gamescope',tr('Instalar apenas Gamescope?','Install only Gamescope?')):
-                subprocess.Popen([shutil.which('konsole'),'-e','sudo','pacman','-S','gamescope'])
-        else: messagebox.showinfo('Gamescope',tr('Use o gerenciador de pacotes da distribuição. Nenhuma alteração automática foi feita.','Use the distribution package manager. No automatic change was made.'))
+        fix('gamescope')
 
-    def resolve_pending():
+    def resolve_pending(only=None):
         if state['busy'] or not state['data']: return
         plan=pending_plan(state['data'],state['game'],emulator_path(emu_path.get()),gs.get())
+        if only: plan=[item for item in plan if item[0]==only]
+        osname=state['data']['os']
         win=tk.Toplevel(root); win.title(tr('Resolver pendências','Resolve pending checks'))
         win.configure(bg=BG); win.geometry('720x610'); win.minsize(560,460); win.transient(root); win.grab_set()
         outer=frame(win); outer.pack(fill='both',expand=True,padx=24,pady=22)
@@ -595,8 +598,8 @@ def desktop():
                     rc=1
                     if pkg:
                         try:
-                            cmd=[shutil.which('pkexec'),'--disable-internal-agent',shutil.which('pacman'),'-S','--needed','--noconfirm',pkg]
-                            if not cmd[0] or not cmd[2]: raise OSError('Package manager unavailable')
+                            cmd=package_action(osname,key)
+                            if not cmd: raise OSError('Package manager unavailable')
                             proc=subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors='replace',bufsize=1)
                             for line in proc.stdout: events.put(('log',line.rstrip()))
                             rc=proc.wait()
@@ -604,7 +607,8 @@ def desktop():
                             events.put(('log',str(exc)))
                         events.put(('log',pkg+' — exit code: '+str(rc)))
                     verified=bool(pkg and rc==0 and shutil.which('vulkaninfo' if key=='vulkan' else 'gamescope'))
-                    events.put(('step',(i,key,pkg,verified)))
+                    staged=bool(pkg and rc==0 and osname=='Bazzite' and not verified)
+                    events.put(('step',(i,key,pkg,verified,staged)))
                 try: events.put(('result',scan()))
                 except Exception as exc: events.put(('scan_error',str(exc)))
             threading.Thread(target=work,daemon=True).start()
@@ -626,8 +630,8 @@ def desktop():
                         summary.configure(text=(tr('Autorizando / instalando: ','Authorizing / installing: ')+pkg) if pkg else tr('Revisando: ','Reviewing: ')+name(key))
                         listbox.delete(i); listbox.insert(i,name(key)+'  —  '+tr('Em andamento','In progress'))
                     elif kind=='step':
-                        i,key,pkg,verified=value
-                        status=tr('Dependência disponível','Dependency available') if verified else tr('Ainda pendente','Still pending')
+                        i,key,pkg,verified,staged=value
+                        status=tr('Dependência disponível','Dependency available') if verified else tr('Reinicialização pode ser necessária','Reboot may be required') if staged else tr('Ainda pendente','Still pending')
                         listbox.delete(i); listbox.insert(i,name(key)+'  —  '+status)
                         processed=i+1; paint_batch(); count.configure(text=str(round(100*(i+1)/max(1,len(plan))))+'%')
                     elif kind in ('result','scan_error'):
@@ -706,12 +710,15 @@ def desktop():
                     value=str(r['value']).replace('\n',' ')
                     if key=='vulkan': value=tr('RADV detectado','RADV detected') if status=='ok' else tr('Verifique o driver ou ferramenta Vulkan','Check driver or Vulkan tool')
                     label(tile,value[:110]+('…' if len(value)>110 else ''),9,MUTED,bg,wraplength=210,justify='left').pack(fill='x',pady=(6,8))
+                    target={'vram':tr('Referência: 512 MiB','Reference: 512 MiB'),'gtt':tr('Referência: 14 GiB','Reference: 14 GiB'),'cpu_cores':tr('Referência opcional: 8','Optional reference: 8'),'cpu_threads':tr('Referência opcional: 16','Optional reference: 16'),'gpu_cu':tr('Referência opcional: 40','Optional reference: 40')}.get(key)
+                    if target: label(tile,target,9,MUTED,bg).pack(fill='x',pady=(0,6))
                     if status=='warn':
-                        button(tile,tr('Corrigir','Fix'),lambda k=key:fix(k),bg='#583036').pack(anchor='w',pady=(0,6))
+                        automatic=(key in ('game','emulator') or (key=='gamescope' and package_action(d['os'],key)) or (key=='vulkan' and not shutil.which('vulkaninfo') and package_action(d['os'],key)))
+                        button(tile,tr('Corrigir','Fix') if automatic else tr('Revisar correção','Review fix'),lambda k=key:fix(k),bg='#583036').pack(anchor='w',pady=(0,6))
                     else: frame(tile,bg,height=34).pack(fill='x',pady=(0,6))
         elif p=='hardware':
             section('Topologia e memória','Topology and memory')
-            show_rows([r for r in rows if r['key'] in ('gpu','gpu_cu','cpu_cores','cpu_threads','vram','gtt')])
+            show_rows([r for r in rows if r['key'] in ('gpu','gpu_cu','cpu_cores','cpu_threads','vram','gtt','control_center','redbeard')])
             message(tr('Contagens desconhecidas não comprovam bloqueio. Nenhum desbloqueio é executado automaticamente.','Unknown counts do not establish a lock. No hardware unlock is executed automatically.'))
         elif p=='emulator':
             section('Componentes detectados','Detected components')
