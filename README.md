@@ -3,6 +3,10 @@
 A native Linux desktop readiness and diagnostic application for AMD BC-250 on **CachyOS** and **Bazzite**.
 
 
+![Redesigned desktop interface preview](assets/preview.svg)
+
+*Illustrative reconstruction of the current layout; hardware values are examples, not a live screenshot.*
+
 ## Install (alpha)
 
 Review [install.sh](install.sh) before running. Requires curl to download the installer and a graphical user session. Python 3 and Tcl/Tk are checked before app installation, including an actual import and Tcl initialization. On CachyOS, only missing or broken dependencies are installed or repaired using existing package databases (review the pacman prompt). No automatic system upgrade or repository refresh is performed. If dependency versions are incompatible, installation stops and reports the error. On Bazzite, missing RPM packages are layered with rpm-ostree and require rebooting and rerunning the installer; existing but broken dependencies are reported rather than silently overridden. Run as your normal user, not root.
@@ -20,7 +24,7 @@ The installer creates a native desktop launcher and removes the legacy web servi
 - Local checks for kernel, AMD GPU, VRAM, GTT, Vulkan, TTM, zswap, swap, helper service and emulator.
 - Game directory selection with extracted folder, ZAR and PKG recognition, including multiple-item selection.
 - Physical CPU core and logical thread counts; GPU CU count when unambiguously reported by the driver.
-- Tabbed native interface and collapsible operation log.
+- Native desktop sidebar, hardware summary cards, scrollable checklist and collapsible operation log.
 - Native folder and file picker.
 
 ## Limitations
