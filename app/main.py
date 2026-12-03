@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import argparse, json, os, platform, shutil, subprocess, pathlib, re, tempfile, sys, shlex
+import argparse, json, os, platform, shutil, subprocess, pathlib, re, tempfile, sys, shlex, urllib.request, urllib.error
 P=pathlib.Path
 ROOT=P(__file__).resolve().parent
 def read(path):
@@ -247,7 +247,7 @@ def pending_plan(data, game, emulator, gamescope_enabled, which=shutil.which):
     if 'gamescope' in keys and package_action(data.get('os'),'gamescope',which): packages['gamescope']='gamescope'
     return [(key,packages.get(key)) for key in keys]
 
-VERSION='1.8.0-alpha'
+VERSION='1.9.0-alpha'
 CFG=P(os.environ.get('XDG_CONFIG_HOME',str(P.home()/'.config')))/'bc250-beach-setup'/'settings.json'
 def load_settings():
     try:
@@ -271,6 +271,87 @@ def terminal_package(osname, key, which=shutil.which):
     if osname=='Bazzite' and which('rpm-ostree'):
         return [which('sudo'),which('rpm-ostree'),'install','--idempotent',pkg]
     return None
+MASTAG_KERNELS=('linux-cachyos-bc250','linux-cachyos-rc-bc250','linux-cachyos-bore-bc250')
+MASTAG_EMULATOR='kytyps5-native-git'
+def release_metadata(repo, tag='repo'):
+    allowed={'MastaG/linux-cachyos-bc250','MastaG/bc250-emulators','superkeka/KytyPS5-Native'}
+    if repo not in allowed or tag not in ('repo','latest'): raise ValueError('Unsupported release source')
+    suffix='latest' if tag=='latest' else 'tags/repo'
+    url='https://api.github.com/repos/'+repo+'/releases/'+suffix
+    req=urllib.request.Request(url,headers={'Accept':'application/vnd.github+json','User-Agent':'BC250-Beach-Setup'})
+    try:
+        with urllib.request.urlopen(req,timeout=10) as response:
+            raw=response.read(4*1024*1024+1)
+        if len(raw)>4*1024*1024: return None,'response_too_large'
+        data=json.loads(raw)
+        if not isinstance(data,dict) or data.get('draft') or data.get('prerelease'): return None,'unverified_release'
+        return data,''
+    except (OSError,ValueError,urllib.error.URLError) as e:
+        return None,str(e)
+
+def package_release_version(data,package):
+    if not isinstance(data,dict): return ''
+    pattern=re.compile(r'^'+re.escape(package)+r'-(.+)-x86_64\.pkg\.tar\.(?:zst|xz|gz)$')
+    versions=[]
+    for asset in data.get('assets',[]):
+        if not isinstance(asset,dict): continue
+        match=pattern.fullmatch(str(asset.get('name','')))
+        if match: versions.append(match.group(1))
+    if not versions: return ''
+    best=versions[0]
+    for candidate in versions[1:]:
+        rc,out=run(['vercmp',candidate,best])
+        if rc!=0 or out not in ('-1','0','1'): return ''
+        if out=='1': best=candidate
+    return best
+
+def pacman_installed(package):
+    rc,out=run(['pacman','-Q',package])
+    parts=out.split()
+    return parts[1] if rc==0 and len(parts)==2 and parts[0]==package else ''
+
+def pacman_owner(path):
+    if not path: return ''
+    rc,out=run(['pacman','-Qoq','--',str(path)])
+    return out.strip() if rc==0 and len(out.split())==1 else ''
+
+def configured_source(repo, expected):
+    rc,out=run(['pacman-conf','--repo',repo,'Server'])
+    return rc==0 and any(line.strip().rstrip('/')==expected for line in out.splitlines())
+
+def version_relation(installed,available):
+    if not installed: return 'not_installed'
+    if not available: return 'unknown'
+    rc,out=run(['vercmp',installed,available])
+    if rc!=0: return 'unknown'
+    return {'-1':'update','0':'current','1':'newer'}.get(out,'unknown')
+
+def update_report(executable=''):
+    report={'os':distro(),'running_kernel':platform.release(),'emulator_path':executable,'packages':[],'notes':[]}
+    if report['os']=='CachyOS':
+        for repo,section,pkgs in [('MastaG/linux-cachyos-bc250','bc250-cachyos',MASTAG_KERNELS),('MastaG/bc250-emulators','bc250-emulators',(MASTAG_EMULATOR,))]:
+            data,error=release_metadata(repo)
+            source=configured_source(section,'https://github.com/'+repo+'/releases/download/repo')
+            for package in pkgs:
+                installed=pacman_installed(package)
+                if package in MASTAG_KERNELS[1:] and not installed: continue
+                available=package_release_version(data,package)
+                report['packages'].append({'package':package,'installed':installed,'available':available,'status':version_relation(installed,available),'source_configured':source,'error':error})
+        report['emulator_owner']=pacman_owner(executable)
+        # Presence of a package and configured server does not authenticate historical provenance.
+        report['running_kernel_owner']=pacman_owner(P('/usr/lib/modules')/platform.release()/'vmlinuz')
+    elif report['os']=='Bazzite':
+        rc,out=run(['rpm-ostree','status','--json'])
+        try:
+            deployments=json.loads(out).get('deployments',[]) if rc==0 else []
+            report['deployment']=next((d.get('version') or d.get('checksum') for d in deployments if d.get('booted')),'')
+        except (ValueError,TypeError,AttributeError): report['deployment']=''
+        data,error=release_metadata('superkeka/KytyPS5-Native','latest')
+        report['upstream_release']=str(data.get('tag_name','')) if data else ''
+        report['upstream_error']=error
+        report['notes'].append('MastaG Pacman packages are not native Bazzite packages.')
+    return report
+
 def terminal(run_all=False):
     s=load_settings()
     if s.get('lang') not in ('pt','en'): s['lang']='pt'
@@ -556,6 +637,29 @@ def terminal(run_all=False):
         else:
             print(paint(tr('Verificações concluídas; compatibilidade não comprovada.','Checks completed; compatibility is not established.'),32))
         return not failures
+    def updates():
+        heading(tr('Atualizações — Kyty e kernel','Updates — Kyty and kernel'))
+        print(tr('Consultando versões nas fontes de referência…','Checking versions from reference sources…'),flush=True)
+        report=update_report(local_exe())
+        print(tr('Kernel em execução: ','Running kernel: ')+report['running_kernel'])
+        print(tr('Executável: ','Executable: ')+(report['emulator_path'] or tr('Não encontrado','Not found')))
+        if report['os']=='CachyOS':
+            print(tr('Pacote proprietário do executável: ','Executable package owner: ')+(report.get('emulator_owner') or tr('Não identificado','Unknown')))
+            print(tr('Pacote proprietário do kernel ativo: ','Active kernel package owner: ')+(report.get('running_kernel_owner') or tr('Não identificado','Unknown')))
+            labels={'not_installed':tr('Não instalado','Not installed'),'unknown':tr('Não confirmado','Unconfirmed'),'update':tr('Atualização disponível','Update available'),'current':tr('Atualizado','Current'),'newer':tr('Local mais recente','Local newer')}
+            for item in report['packages']:
+                print('\n'+item['package']+' — '+labels[item['status']])
+                print('  '+tr('Instalada: ','Installed: ')+(item['installed'] or '—')+' | '+tr('Publicada: ','Published: ')+(item['available'] or '—'))
+                print('  '+tr('Fonte configurada: ','Source configured: ')+('OK' if item['source_configured'] else tr('Não confirmada','Unconfirmed')))
+                if item['error']: print('  '+tr('Consulta falhou: ','Query failed: ')+item['error'])
+            print('\n'+tr('Somente consulta. O projeto recomenda atualização coordenada do sistema; não serão feitas atualizações parciais, alterações de confiança ou troca de kernel.','Read-only check. The project recommends a coordinated system upgrade; no partial updates, trust changes or kernel replacement are performed.'))
+        elif report['os']=='Bazzite':
+            print(tr('Deployment ativo: ','Active deployment: ')+(report.get('deployment') or '—'))
+            print(tr('Release do projeto upstream (não equivale ao fork MastaG): ','Upstream release (not equivalent to MastaG fork): ')+(report.get('upstream_release') or '—'))
+            if report.get('upstream_error'): print(report['upstream_error'])
+            print(tr('Pacotes Pacman do MastaG não são nativos do Bazzite. Use o atualizador da distribuição e o mecanismo oficial do emulador instalado.','MastaG Pacman packages are not native Bazzite packages. Use the distribution updater and the installed emulator official update mechanism.'))
+        else: print(tr('Distribuição não suportada.','Unsupported distribution.'))
+        print(tr('Nenhum arquivo, pacote ou parâmetro do sistema foi alterado.','No system files, packages or parameters were changed.'))
     if run_all: return all_setup()
     while True:
         heading(tr('Preparação de software e arquivos locais','Software and local file preparation'))
@@ -568,6 +672,7 @@ def terminal(run_all=False):
         for k,(text,fn) in actions.items(): print(paint(' ['+k+'] ',36)+text)
         print('\n'+paint(tr('FERRAMENTAS','TOOLS'),36))
         print(' [D] '+tr('Diagnóstico detalhado','Detailed diagnostics'))
+        print(' [U] '+tr('Verificar atualizações do Kyty e kernel','Check Kyty and kernel updates'))
         print(' [L] '+tr('Alterar idioma','Change language'))
         print(' [Q] '+tr('Sair','Quit'))
         choice=input('\n'+tr('Opção: ','Choice: ')).strip().lower()
@@ -576,6 +681,7 @@ def terminal(run_all=False):
         try:
             if choice=='a': all_setup()
             elif choice=='d': show(check(),advanced=True)
+            elif choice=='u': updates()
             elif choice in actions: actions[choice][1]()
             else: print(tr('Opção inválida.','Invalid option.'))
         except (OSError,ValueError,RuntimeError) as e: print(paint(str(e),31))
