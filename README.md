@@ -1,50 +1,49 @@
-# 🌴 BC250 Beach Setup
+# BC250 Beach Setup
 
-A native Linux desktop readiness and diagnostic application for AMD BC-250 on **CachyOS** and **Bazzite**.
+A terminal-first, interactive software-readiness and local-file configuration utility for AMD BC-250 on **CachyOS** and **Bazzite**.
 
+## Install or update
 
-## Install (alpha)
-
-Review [install.sh](install.sh) before running. Requires curl to download the installer and a graphical user session. Python 3 and Tcl/Tk are checked before app installation, including an actual import and Tcl initialization. On CachyOS, only missing or broken dependencies are installed or repaired using existing package databases (review the pacman prompt). No automatic system upgrade or repository refresh is performed. If dependency versions are incompatible, installation stops and reports the error. On Bazzite, missing RPM packages are layered with rpm-ostree and require rebooting and rerunning the installer; existing but broken dependencies are reported rather than silently overridden. Run as your normal user, not root.
+Review [install.sh](install.sh) before running it as your normal user. Requires curl to fetch the installer and Python 3.9+ for the application. No Tkinter, graphical application, web server, or browser is required.
 
 ```bash
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/isaacalvex/BC250-Beach-Setup/main/install.sh)"
 ```
 
-The same command installs or updates the application. Existing application files, launcher and desktop/menu shortcuts are replaced after source integrity and syntax checks. The installer removes the legacy web service and refreshes desktop menu caches when supported. Saved language, path and launch profile preferences are preserved; the separate emulator shortcut is not removed during app updates. Close and reopen any running instance to load the update. No browser or local HTTP server is required.
+Then open the desktop shortcut or run:
 
-## Features
+```bash
+~/.local/bin/bc250-beach-setup
+```
 
-- Automatic distribution detection and distribution-specific documentation links.
-- English and Portuguese interface selection.
-- Local checks for kernel, AMD GPU, VRAM, GTT, Vulkan, TTM, zswap, swap, helper service and emulator.
-- Game directory selection with extracted folder, ZAR and PKG recognition, including multiple-item selection.
-- Two primary views: Setup and Files and launch; Diagnostics and Settings are separate utilities.
-- Correction buttons for pending checks, plus a batch resolution dialog with per-item progress, read-only output, and system-managed authentication.
-- Individual and batch repairs can install missing Vulkan tools and optional Gamescope through Pacman on CachyOS or rpm-ostree on Bazzite, after approval. Bazzite may require a reboot, and package availability must be confirmed by the package manager. A graphical Polkit agent is required. No passwords are captured. Kernel, boot, memory and hardware changes remain manual; no full system upgrade is forced.
-- Automatically populate and persist an unambiguously detected local emulator executable; preserve explicit paths.
-- Separate local emulator and game paths, optional Gamescope resolution/refresh/fullscreen preferences, and a separate emulator desktop shortcut.
-- Material-inspired responsive requirement cards in two groups: system and compatibility, files and components. Red pending surfaces, neutral ready surfaces with green status, rounded actions.
-- Native folder and file picker.
+The installer replaces old application files and recognized setup shortcuts, preserves preferences and the separate emulator shortcut, and validates downloaded Python source. On CachyOS, missing dependencies are handled using the existing package database; no forced system upgrade or database refresh. On Bazzite, missing bootstrap packages may require a new deployment, reboot and rerun.
+
+## Guided setup
+
+1. Detect distribution, kernel, AMD GPU, memory and Vulkan readiness; report missing components and unsupported configurations.
+2. Select a locally installed executable, automatically filling a unique detected path.
+3. Select local files; recognize extracted folders, PKG and ZAR by structure or extension only.
+4. Configure optional Gamescope settings.
+5. Create a separate desktop shortcut for the local executable.
+
+The guided process stops at an incomplete step instead of assuming success. Individual menu options let users review checks and resume. Portuguese and English are available. Detailed diagnostics remain separate.
+
+## Package actions
+
+After explicit confirmation, missing Vulkan tools and optional Gamescope can be installed using Pacman on CachyOS or rpm-ostree on Bazzite. Native sudo prompts are displayed directly in the terminal. No password is collected by the utility. Failed or cancelled installations do not trigger automatic system upgrades. Bazzite package layering may need a reboot before checks pass. Availability depends on the installed system and configured repositories.
 
 ## Limitations
 
-This is an early alpha, not a verified game installer. No privileged system changes are performed automatically. Kernel and emulator installation, validated conversion of authorized PKG files to ZAR, full translations of diagnostic values, and game launch integration remain pending. A green indicator is not proof of game compatibility. GTA VI compatibility is not established. No game files or keys are distributed. Physical testing on both distributions is pending. Hardware topology and unlock controls are outside the application scope.
+This alpha is a readiness utility, not a verified game installer. Kernel, bootloader, memory parameters and hardware changes remain manual. No game files or keys are distributed or downloaded; no archive conversion is provided. Local executable selection does not prove compatibility or validate a binary's origin. No verified GTA VI compatibility or direct game-launch integration is claimed. Physical testing on CachyOS and Bazzite remains pending.
 
 ## Uninstall
 
 Review and run [uninstall.sh](uninstall.sh) as your normal user.
 
-## Development tests
+## Development checks
 
 ```bash
+python3 -m py_compile app/main.py
 python3 -m unittest discover -s tests
 bash -n install.sh uninstall.sh
 ```
-
-## Upstream references
-
-- [MastaG kernel](https://github.com/MastaG/linux-cachyos-bc250)
-- [MastaG emulator packages](https://github.com/MastaG/bc250-emulators)
-- [KytyPS5-Native](https://github.com/MastaG/KytyPS5-Native)
-- [Decky](https://decky.xyz/)
