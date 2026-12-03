@@ -61,9 +61,8 @@ def scan():
     add('swap','info',run(['swapon','--show'])[1] or 'None')
     rc,v=run(['systemctl','is-active','kyty-lodhw.service'])
     add('helper','ok' if rc==0 else 'warn',v)
-    exe=shutil.which('kytyps5-native')
-    images=list((P.home()/'Applications').glob('*Kyty*.AppImage'))
-    add('emulator','ok' if exe or images else 'warn',exe or ', '.join(map(str,images)) or 'Not detected')
+    exe=emulator_path('')
+    add('emulator','ok' if exe else 'warn',exe or 'Not detected')
     hw=topology()
     add('cpu_cores','info',str(hw['cores']) if hw['cores'] is not None else 'Unknown')
     add('cpu_threads','info',str(hw['threads']) if hw['threads'] is not None else 'Unknown')
@@ -100,13 +99,24 @@ def inspect(path):
         return result('warn','unknown','unreadable')
 
 def emulator_path(value):
-    if value:
-        p=P(value).expanduser()
-        if p.is_dir():
-            candidates=[x for x in p.iterdir() if x.is_file() and os.access(x,os.X_OK) and ('kyty' in x.name.casefold() or x.suffix.casefold()=='.appimage')]
-            return str(candidates[0].resolve()) if len(candidates)==1 else ''
-        return str(p.resolve()) if p.is_file() and os.access(p,os.X_OK) else ''
-    return shutil.which('kytyps5-native') or ''
+    def valid(p):
+        return p.is_file() and os.access(p,os.X_OK)
+    def candidates(folder):
+        if not folder.is_dir(): return []
+        return [p.resolve() for p in folder.iterdir() if valid(p) and 'kyty' in p.name.casefold() and (p.suffix.casefold()=='.appimage' or p.name.casefold() in ('kyty','kytyps5-native','kytyps5'))]
+    try:
+        if value:
+            p=P(value).expanduser()
+            if p.is_dir():
+                matches=list(dict.fromkeys(candidates(p)))
+                return str(matches[0]) if len(matches)==1 else ''
+            return str(p.resolve()) if valid(p) else ''
+        exe=shutil.which('kytyps5-native')
+        if exe and valid(P(exe)): return str(P(exe).resolve())
+        matches=list(dict.fromkeys(p for folder in (P.home()/'Applications',P.home()/'.local/bin',P.home()/'Emuladores/KyTyPS5') for p in candidates(folder)))
+        return str(matches[0]) if len(matches)==1 else ''
+    except (OSError,ValueError,RuntimeError):
+        return ''
 
 def gamescope_args(enabled, resolution, refresh, fullscreen):
     if not enabled: return []
@@ -190,7 +200,7 @@ def desktop():
     if not isinstance(saved,dict): saved={}
     lang=tk.StringVar(value=saved.get('lang') if saved.get('lang') in ('pt','en') else 'pt')
     path=tk.StringVar(value=str(saved.get('path','')))
-    emu_path=tk.StringVar(value=str(saved.get('emulator','')))
+    emu_path=tk.StringVar(value=str(saved.get('emulator','') or emulator_path('')))
     gs=tk.BooleanVar(value=bool(saved.get('gamescope',False)))
     resolution=tk.StringVar(value=str(saved.get('resolution','1920x1080')))
     hz=tk.StringVar(value=str(saved.get('refresh','60')))
@@ -201,6 +211,13 @@ def desktop():
             cfg.parent.mkdir(parents=True,exist_ok=True)
             cfg.write_text(json.dumps({'lang':lang.get(),'path':path.get(),'emulator':emu_path.get(),'gamescope':gs.get(),'resolution':resolution.get(),'refresh':hz.get(),'fullscreen':fullscreen.get()}))
         except OSError: pass
+    if emu_path.get() and not saved.get('emulator'): save()
+    def sync_emulator():
+        current=emu_path.get().strip()
+        detected=emulator_path(current)
+        if detected and detected!=current:
+            emu_path.set(detected); save()
+        return detected
     def frame(parent,bg=BG,**kw): return tk.Frame(parent,bg=bg,**kw)
     def label(parent,text='',size=10,color=TEXT,bg=BG,bold=False,**kw):
         return tk.Label(parent,text=text,font=(FONT,size,'bold' if bold else 'normal'),fg=color,bg=bg,anchor='w',**kw)
@@ -276,14 +293,14 @@ def desktop():
     def field(parent,var):
         holder=frame(parent,BG)
         ent=tk.Entry(holder,textvariable=var,bg=BG,fg=TEXT,insertbackground=TEXT,relief='flat',bd=0,font=(FONT,10),highlightthickness=1,highlightcolor=ACCENT,highlightbackground=BORDER)
-        ent.pack(fill='x',ipady=8)
+        ent.pack(fill='x',ipady=7)
         return holder,ent
     shell=frame(root); shell.pack(fill='both',expand=True)
     side=frame(shell,SIDE,width=220); side.pack(side='left',fill='y'); side.pack_propagate(False)
     brand=frame(side,SIDE); brand.pack(fill='x',padx=24,pady=(26,26))
     label(brand,'BC250',21,ACCENT,SIDE,True).pack(anchor='w')
     label(brand,'Beach Setup',11,TEXT,SIDE,True).pack(anchor='w')
-    label(brand,'DESKTOP  /  0.6 ALPHA',8,MUTED,SIDE).pack(anchor='w',pady=(9,0))
+    label(brand,'0.7 ALPHA',8,MUTED,SIDE).pack(anchor='w',pady=(9,0))
     nav=frame(side,SIDE); nav.pack(fill='x',padx=12)
     setup_label=label(nav,size=9,color=MUTED,bg=SIDE,bold=True); setup_label.pack(anchor='w',padx=12,pady=(0,8))
     main=frame(shell); main.pack(side='left',fill='both',expand=True,padx=28,pady=24)
@@ -294,16 +311,16 @@ def desktop():
     toolbar=frame(main); toolbar.pack(fill='x',pady=(14,0))
     refresh=button(toolbar,'',lambda:start_scan()); refresh.pack(side='right')
     resolve_btn=button(toolbar,'',lambda:resolve_pending(),True); resolve_btn.pack(side='right',padx=(0,8))
-    cards=frame(main); cards.pack(fill='x',pady=(24,14))
+    cards=frame(main); cards.pack(fill='x',pady=(18,10))
     card_titles=[]; card_values=[]; card_notes=[]; card_shells=[]
     for i in range(4):
         cards.columnconfigure(i,weight=1,uniform='cards')
-        shell_card,card=surface(cards)
+        shell_card,card=surface(cards,bg=BG,radius=16)
         card_shells.append(shell_card)
         shell_card.grid(row=0,column=i,sticky='nsew',padx=(0 if i==0 else 6,0 if i==3 else 6))
-        a=label(card,size=9,color=MUTED,bg=PANEL,bold=True); a.pack(fill='x',padx=3,pady=(8,5)); card_titles.append(a)
-        b=label(card,'—',14,TEXT,PANEL,True); b.pack(fill='x',padx=3); card_values.append(b)
-        c=label(card,size=9,color=MUTED,bg=PANEL); c.pack(fill='x',padx=3,pady=(5,8)); card_notes.append(c)
+        a=label(card,size=9,color=MUTED,bg=BG); a.pack(fill='x',padx=3,pady=(8,5)); card_titles.append(a)
+        b=label(card,'—',13,TEXT,BG,True); b.pack(fill='x',padx=3); card_values.append(b)
+        c=label(card,size=9,color=MUTED,bg=BG); c.pack(fill='x',padx=3,pady=(5,8)); card_notes.append(c)
     card_columns=4
     def reflow_cards(event):
         nonlocal card_columns
@@ -398,7 +415,7 @@ def desktop():
             while True:
                 kind,data=jobs.get_nowait()
                 if kind=='scan':
-                    state['data']=data; state['busy']=False; log(json.dumps(data,ensure_ascii=False,indent=2)); render()
+                    state['data']=data; state['busy']=False; sync_emulator(); log(json.dumps(data,ensure_ascii=False,indent=2)); render()
                 elif kind=='logs': log(data)
                 else: state['error']=data; state['busy']=False; log(data); render()
         except queue.Empty: pass
@@ -409,18 +426,22 @@ def desktop():
         outer,box=surface(content); outer.pack(fill='x',pady=5)
         label(box,text,10,MUTED,PANEL,wraplength=max(360,canvas.winfo_width()-44),justify='left').pack(fill='x',padx=14,pady=14)
     def row(name,status,value,action=None,action_label=None):
-        outer,box=surface(content); outer.pack(fill='x',pady=3)
+        box=frame(content); box.pack(fill='x',pady=1)
+        box.columnconfigure(1,weight=1)
         colors={'ok':GREEN,'warn':AMBER,'info':MUTED}
         color=colors.get(status,MUTED)
-        mark=label(box,'●',10,color,PANEL); mark.pack(side='left',padx=(2,10))
-        words=frame(box,PANEL); words.pack(side='left',fill='both',expand=True,pady=7)
-        label(words,name,10,TEXT,PANEL,True).pack(fill='x')
+        label(box,{'ok':'✓','warn':'!','info':'·'}.get(status,'·'),12,color,BG,True).grid(row=0,column=0,padx=(4,12),pady=9)
+        words=frame(box); words.grid(row=0,column=1,sticky='nsew',pady=7)
+        label(words,name,10,TEXT,BG,True).pack(fill='x')
         val=str(value).replace('\n',' | ')
-        label(words,val[:180]+('…' if len(val)>180 else ''),9,MUTED,PANEL,wraplength=max(180,canvas.winfo_width()-290),justify='left').pack(fill='x',pady=(3,0))
-        if action: button(box,action_label or tr('Configurar','Configure'),action,bg=BORDER).pack(side='right',padx=(0,12),pady=8)
+        label(words,val[:160]+('…' if len(val)>160 else ''),9,MUTED,BG,wraplength=max(160,canvas.winfo_width()-290),justify='left').pack(fill='x',pady=(3,0))
+        tag={'ok':tr('Pronto','Ready'),'warn':tr('Pendente','Pending'),'info':tr('Informativo','Info')}.get(status,'Info')
+        label(box,tag,9,color,BG).grid(row=0,column=2,sticky='e',padx=8)
+        if action:
+            button(box,action_label or tr('Configurar','Configure'),action,bg=PANEL).grid(row=0,column=3,sticky='e',padx=(4,0),pady=5)
         else:
-            tag={'ok':'OK','warn':tr('ATENÇÃO','CHECK'),'info':'INFO'}.get(status,'INFO')
-            label(box,tag,9,color,PANEL,True).pack(side='right',padx=14)
+            frame(box,width=82,height=1).grid(row=0,column=3)
+        frame(box,BORDER,height=1).grid(row=1,column=0,columnspan=4,sticky='ew')
     def fix(key):
         if key in ('emulator','gamescope'): switch('files'); return
         if key=='vulkan' and not shutil.which('vulkaninfo'):
@@ -444,7 +465,7 @@ def desktop():
             key=r['key']; value=r['value']; status=r['status']
             if key=='emulator':
                 exe=emulator_path(emu_path.get())
-                if exe: value=exe; status='ok'
+                value=exe or tr('Selecione um executável válido','Select a valid executable'); status='ok' if exe else 'warn'
             row(tr(*names.get(key,(key,key))),status,value,(lambda k=key:fix(k)) if status=='warn' else None,tr('Corrigir','Fix'))
     def pick_emulator(folder=False):
         p=filedialog.askdirectory(parent=root) if folder else filedialog.askopenfilename(parent=root)
@@ -560,6 +581,7 @@ def desktop():
                         active=False; done=True; close_btn.configure(state='normal')
                         if kind=='result':
                             state['data']=value
+                            sync_emulator()
                             remaining=pending_plan(value,state['game'],emulator_path(emu_path.get()),gs.get())
                             summary.configure(text=tr('Verificação concluída. Pendências restantes: ','Review complete. Remaining checks: ')+str(len(remaining)))
                             append(tr('Diagnóstico atualizado.','Diagnostics refreshed.')); render()
@@ -596,17 +618,23 @@ def desktop():
         for i,(pt,en,npt,nen) in enumerate([('SISTEMA','SYSTEM','Distribuição','Distribution'),('HARDWARE','HARDWARE','GPU detectada','Detected GPU'),('GPU / CUs','GPU / CUs','Contagem ativa','Active count'),('CPU / THREADS','CPU / THREADS','Físicos / lógicos','Physical / logical')]):
             card_titles[i].configure(text=tr(pt,en)); card_values[i].configure(text=values[i]); card_notes[i].configure(text=tr(npt,nen))
         ok=sum(r['status']=='ok' for r in rows)
-        status_text.configure(text=tr('Analisando hardware…','Scanning hardware…') if state['busy'] else tr('Verificações positivas','Positive checks')+': '+str(ok)+' / '+str(len(rows)))
+        pending=len(pending_plan(d,g,emulator_path(emu_path.get()),gs.get())) if d else 0
+        status_text.configure(text=tr('Analisando hardware…','Scanning hardware…') if state['busy'] else tr('Pendências: ','Pending: ')+str(pending)+'  ·  '+tr('Verificações positivas: ','Positive checks: ')+str(ok))
         progress.delete('all'); rounded(progress,0,0,150,8,4,BORDER)
         if ok: rounded(progress,0,0,150*ok/max(1,len(rows)),8,4,ACCENT)
         update_footer()
         if state['error']: message(state['error'])
         if p=='setup':
-            section('Configuração principal','Core configuration')
+            section('Requisitos de preparação','Setup requirements')
             row(tr('Diretório do jogo','Game directory'),g['status'],kind_name(g['kind'])+'  '+g.get('path',''),lambda:switch('files'))
-            show_rows([r for r in rows if r['key'] not in ('cpu_cores','cpu_threads','gpu_cu')])
-            section('Hardware · otimizações opcionais','Hardware · optional optimizations')
-            show_rows([r for r in rows if r['key'] in ('cpu_cores','cpu_threads','gpu_cu')])
+            primary=[r for r in rows if r['key'] in ('os','kernel','gpu','vram','gtt','vulkan','helper','emulator')]
+            primary.sort(key=lambda r: 0 if r['status']=='warn' else 1 if r['status']=='ok' else 2)
+            show_rows(primary)
+            if gs.get():
+                gs_found=shutil.which('gamescope')
+                row('Gamescope','ok' if gs_found else 'warn',gs_found or tr('Não instalado','Not installed'),None if gs_found else install_gamescope,tr('Corrigir','Fix'))
+            section('Informações e verificações adicionais','Additional information and checks')
+            show_rows([r for r in rows if r not in primary])
         elif p=='hardware':
             section('Topologia e memória','Topology and memory')
             show_rows([r for r in rows if r['key'] in ('gpu','gpu_cu','cpu_cores','cpu_threads','vram','gtt')])
@@ -622,9 +650,10 @@ def desktop():
             eb=frame(ep,PANEL); eb.pack(fill='x',padx=14,pady=(0,14))
             button(eb,tr('Executável / AppImage','Executable / AppImage'),lambda:pick_emulator(),True).pack(side='left',padx=(0,6))
             button(eb,tr('Escolher pasta','Browse folder'),lambda:pick_emulator(True)).pack(side='left',padx=6)
-            button(eb,tr('Salvar','Save'),lambda:(save(),render())).pack(side='left',padx=6)
+            button(eb,tr('Salvar','Save'),lambda:(sync_emulator(),save(),render())).pack(side='left',padx=6)
             exe=emulator_path(emu_path.get())
-            row(tr('Executável detectado','Detected executable'),'ok' if exe else 'warn',exe or tr('Selecione o executável local','Select local executable'),lambda:pick_emulator(),tr('Corrigir','Fix'))
+            if not exe: row(tr('Executável do emulador','Emulator executable'),'warn',tr('Selecione um executável local válido','Select a valid local executable'),lambda:pick_emulator(),tr('Corrigir','Fix'))
+            else: label(content,tr('Executável encontrado e disponível.','Executable found and available.'),9,GREEN).pack(fill='x',pady=(3,8))
             section('Gamescope · perfil de janela','Gamescope · window profile')
             row('Gamescope','ok' if shutil.which('gamescope') else 'warn',shutil.which('gamescope') or tr('Não encontrado','Not found'),install_gamescope if not shutil.which('gamescope') else None,tr('Corrigir','Fix'))
             gb_shell,gb=surface(content); gb_shell.pack(fill='x',pady=5)
@@ -658,7 +687,7 @@ def desktop():
             section('Idioma da interface','Interface language')
             button(content,tr('Mudar para inglês','Switch to Portuguese'),change_lang,True).pack(anchor='w')
             message(tr('Idioma e caminho ficam salvos localmente. Nenhuma atualização geral do sistema é iniciada pelo painel.','Language and path are stored locally. The dashboard does not start a full system upgrade.'))
-    root.after(100,poll); render(); start_scan(); root.mainloop()
+    sync_emulator(); root.after(100,poll); render(); start_scan(); root.mainloop()
 if __name__=='__main__':
     parser=argparse.ArgumentParser(); parser.add_argument('--scan',action='store_true'); parser.add_argument('--open-emulator',action='store_true'); a=parser.parse_args()
     if a.scan: print(json.dumps(scan(),indent=2))
